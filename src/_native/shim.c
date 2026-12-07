@@ -358,6 +358,8 @@ struct bp_slot {
     void *ptr; /* holds a reference; NULL = slot free */
     enum bp_obj_type type;
     uint8_t gen;
+    bool rtp_timeout_own;    /* a call: its own no-audio timeout was set */
+    uint32_t rtp_timeout_ms; /* that timeout; 0 turns detection off */
 };
 
 static struct bp_slot g_slots[BP_HANDLE_SLOTS];
@@ -385,6 +387,8 @@ static uint32_t handle_create(void *ptr, enum bp_obj_type type)
         if (!g_slots[i].ptr) {
             g_slots[i].ptr = mem_ref(ptr);
             g_slots[i].type = type;
+            g_slots[i].rtp_timeout_own = false;
+            g_slots[i].rtp_timeout_ms = 0;
             return handle_pack(i, g_slots[i].gen);
         }
     }
@@ -419,6 +423,39 @@ static void *handle_lookup(uint32_t handle, enum bp_obj_type type)
     if (!slot->ptr || slot->type != type || slot->gen != gen)
         return NULL;
     return slot->ptr;
+}
+
+/* No-audio timeout.
+ *
+ * The stack's own setting (rtp_timeout) is runtime-wide and arms every
+ * stream of a call, video included, so a peer that sends no picture ends
+ * the call; and a stream that is not receiving is skipped without its
+ * clock being refreshed, so the first check after a long hold sees the
+ * whole hold as silence. That setting therefore stays off, and the timeout
+ * is armed here instead: on the audio stream only, per call, when the call
+ * is established and again whenever its media changes. Arming stamps the
+ * clock with "now", which is what restarts it after a hold. RTCP refreshes
+ * the same clock as RTP, so a far end that sends reports and no audio is
+ * alive. */
+static uint32_t g_rtp_timeout_ms = 0; /* for calls with no timeout of their own */
+
+static struct bp_slot *slot_of_call(const struct call *call)
+{
+    uint32_t i;
+
+    for (i = 1; call && i < BP_HANDLE_SLOTS; i++) {
+        if (g_slots[i].ptr == call && g_slots[i].type == BP_OBJ_CALL)
+            return &g_slots[i];
+    }
+    return NULL;
+}
+
+static void rtp_timeout_arm(struct call *call)
+{
+    const struct bp_slot *slot = slot_of_call(call);
+    uint32_t ms = slot && slot->rtp_timeout_own ? slot->rtp_timeout_ms : g_rtp_timeout_ms;
+
+    stream_enable_rtp_timeout(audio_strm(call_audio(call)), ms);
 }
 
 static void slot_clear(uint32_t idx)
@@ -1102,6 +1139,14 @@ static void bp_bevent_h(enum bevent_ev ev, struct bevent *event, void *arg)
     if (ev == BEVENT_CALL_ESTABLISHED && call)
         bp_vidmem_call_established(call);
 
+    /* The no-audio timeout starts with the call and restarts with every
+     * change of its media: a hold or resume by either side, a renegotiation. */
+    if (call && (ev == BEVENT_CALL_ESTABLISHED ||
+                 ((ev == BEVENT_CALL_REMOTE_SDP || ev == BEVENT_CALL_LOCAL_SDP ||
+                   ev == BEVENT_CALL_HOLD || ev == BEVENT_CALL_RESUME) &&
+                  call_state(call) == CALL_STATE_ESTABLISHED)))
+        rtp_timeout_arm(call);
+
     emit_stack_event(ev, ua, call, msg, text);
 
     /* The call is over: no later event can reference it, so this is one
@@ -1207,6 +1252,30 @@ static void cmd_handler(int id, void *data, void *arg)
             break;
         }
         str_ncpy(cfg->sip.uuid, msg->json, sizeof(cfg->sip.uuid));
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_SET_RTP_TIMEOUT: {
+        g_rtp_timeout_ms = msg->json ? (uint32_t)strtoul(msg->json, NULL, 10) * 1000 : 0;
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_CALL_SET_RTP_TIMEOUT: {
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        struct call *call = handle_lookup(h, BP_OBJ_CALL);
+        struct bp_slot *slot = slot_of_call(call);
+
+        if (!call || !slot) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        slot->rtp_timeout_own = true;
+        slot->rtp_timeout_ms = end ? (uint32_t)strtoul(end, NULL, 10) * 1000 : 0;
+        if (call_state(call) == CALL_STATE_ESTABLISHED)
+            rtp_timeout_arm(call);
         bp_emit(BP_EV_DONE, msg->handle, NULL);
         break;
     }

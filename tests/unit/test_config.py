@@ -304,12 +304,10 @@ def test_instance_id_rejects_non_str():
         Config(instance_id=1234)
 
 
-def test_render_rtp_timeout_golden():
-    assert "\nrtp_timeout 60\n" in Config(rtp_timeout=60).render()
-
-
-def test_render_rtp_timeout_disabled_is_absent():
-    # 0 matches the stack's compiled default, so the key is omitted.
+def test_rtp_timeout_is_not_handed_to_the_stack():
+    # The stack's own setting times every stream of a call, video included.
+    # The shim arms the timeout itself, on each call's audio stream.
+    assert "rtp_timeout" not in Config(rtp_timeout=60).render()
     assert "rtp_timeout" not in Config().render()
 
 

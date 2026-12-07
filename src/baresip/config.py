@@ -325,14 +325,20 @@ class Config:
             application owns the value — supply the same one across
             restarts for a stable identity; the library never invents
             it. None (the default) sends no instance parameter.
-        rtp_timeout: Seconds without received RTP after which a call is
+        rtp_timeout: Seconds without received audio after which a call is
             declared dead and closed (close reason ``"rtp stream
-            error"``). RTP normally flows continuously — even silence is
-            packetized — so this catches peers that vanish without a BYE:
-            a crashed device, a network partition, an expired NAT
-            binding. Direction-aware: a stream that is not receiving by
-            negotiation (held, send-only) is not checked. 0 (the
-            default) disables detection.
+            error"``). It catches a far end that vanishes without a BYE,
+            and a BYE that cannot arrive because the path it would travel
+            on has gone. Only the audio stream is timed, so a video stream
+            that carries no picture never closes a call. RTCP counts as
+            well as RTP, so a far end that sends reports and no audio is
+            alive. The clock starts when the call is established and
+            starts again whenever the call's media changes, so a hold by
+            either side never trips it, however long; a call that is
+            answered and never receives audio is closed after this many
+            seconds. :meth:`Call.set_rtp_timeout
+            <baresip.call.Call.set_rtp_timeout>` gives one call a value
+            of its own. 0 (the default) disables detection.
         video_source: Camera-side override as "module" or
             "module,device": ``"avcapture"`` on macOS or ``"v4l2"`` on
             Linux captures a real camera (device: a camera index/name
@@ -465,9 +471,6 @@ class Config:
         # the key unset would silently cap concurrency.
         limit = self.max_concurrent_calls or 0  # 0 = unlimited
         w, h = self.video_size
-        # Only when enabled: the stack's compiled default is already
-        # 0 (detection off), so an absent key changes nothing.
-        timeout = f"rtp_timeout {self.rtp_timeout}\n" if self.rtp_timeout else ""
         iface = f"net_interface {self.net_interface}\n" if self.net_interface else ""
         extra = self.extra_config_text
         if extra and not extra.endswith("\n"):
@@ -477,7 +480,6 @@ class Config:
             f"audio_source {source}\n"
             f"audio_player {player}\n"
             f"call_max_calls {limit}\n"
-            f"{timeout}"
             # Video is inert until a call is made or answered with
             # video=True; the vidmem driver carries frames to and from
             # Python (call.video) on such calls.

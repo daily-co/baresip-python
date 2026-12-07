@@ -150,6 +150,16 @@
  * does not fit the stack's field. */
 #define BP_CMD_SET_INSTANCE_ID 24
 
+/* Set the no-audio timeout for calls that have none of their own. Args:
+ * seconds, in decimal; 0 turns detection off. Applies to calls
+ * established afterwards and to a call whose media changes afterwards. */
+#define BP_CMD_SET_RTP_TIMEOUT 25
+
+/* Give one call its own no-audio timeout. Args: "HANDLE SECONDS"; 0 turns
+ * detection off for that call. Takes effect at once on an established
+ * call, otherwise when the call is established. */
+#define BP_CMD_CALL_SET_RTP_TIMEOUT 26
+
 /* Test-only commands: fixed inputs in, observable events out, so the paths
  * under them — the JSON encoder, the handle table, header extraction — are
  * testable without network traffic. Harmless if sent in production. */

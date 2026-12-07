@@ -721,6 +721,31 @@ class Call:
         if payload is not None and json.loads(payload).get("error") == "headers_too_long":
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
 
+    async def set_rtp_timeout(self, seconds: int) -> None:
+        """Give this call its own no-audio timeout.
+
+        The call is closed, with close reason ``"rtp stream error"``, when
+        its audio stream receives neither RTP nor RTCP for this long. It
+        replaces :attr:`Config.rtp_timeout <baresip.config.Config.rtp_timeout>`
+        for this call only, and takes effect at once on an established
+        call, restarting the clock; on a call still being set up it
+        applies from the moment the call is established.
+
+        Args:
+            seconds: The timeout; 0 turns detection off for this call.
+
+        Raises:
+            ValueError: ``seconds`` is negative or not an integer.
+            StaleHandleError: the call is already gone.
+        """
+        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0:
+            raise ValueError(f"seconds must be an int >= 0, got {seconds!r}")
+        ev, _ = await self._runtime.cmd(
+            lib.BP_CMD_CALL_SET_RTP_TIMEOUT, args=f"{self._handle} {seconds}"
+        )
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+
     async def hold(self) -> None:
         """Put the call on hold: a re-INVITE tells the far end, and media
         pauses until :meth:`resume`.

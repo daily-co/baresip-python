@@ -199,12 +199,14 @@ class Runtime:
         sip_trace = False
         expose_headers: tuple[str, ...] = ()
         instance_id: str | None = None
+        rtp_timeout = 0
         audio_drivers: tuple[tuple[str, str, str], ...] = ()
         if isinstance(config, Config):
             self._native_log_level = LOG_LEVELS[config.native_log_level]
             sip_trace = config.sip_trace
             expose_headers = config.expose_headers
             instance_id = config.instance_id
+            rtp_timeout = config.rtp_timeout
             # (config field, registry, module) for the startup driver
             # check; raw-text starts skip it — the fields are unknown.
             audio_drivers = (
@@ -284,6 +286,9 @@ class Runtime:
                     raise BaresipError(f"instance_id rejected by the stack: {instance_id!r}")
             if expose_headers:
                 await self.cmd(lib.BP_CMD_SET_EXPOSE_HEADERS, args=",".join(expose_headers))
+            # Always sent: the shim keeps the value across a restart of the
+            # runtime in one process, and 0 has to turn it off again.
+            await self.cmd(lib.BP_CMD_SET_RTP_TIMEOUT, args=str(rtp_timeout))
             if sip_trace:
                 await self.set_sip_trace(True)
             self._watchdog_task = self._loop.create_task(self._watchdog())
