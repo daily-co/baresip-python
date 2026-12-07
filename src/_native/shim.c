@@ -2272,6 +2272,31 @@ out:
     return err;
 }
 
+/* The stack keeps the UDP path to a peer open for a limited time after the
+ * last SIP message sent there (a carried patch on re). A call can stay quiet
+ * for longer, so the path of every live call is extended while it lives. */
+#define BP_UDP_KEEPALIVE_REFRESH_MS 60000
+
+static struct tmr g_udp_keepalive;
+
+static void udp_keepalive_refresh(void *arg)
+{
+    struct le *ule;
+
+    (void)arg;
+    for (ule = list_head(uag_list()); ule; ule = ule->next) {
+        struct le *cle;
+
+        for (cle = list_head(ua_calls(ule->data)); cle; cle = cle->next) {
+            struct sa peer;
+
+            if (!call_msg_src(cle->data, &peer) && sa_isset(&peer, SA_ALL))
+                sip_keepalive_udp_refresh(uag_sip(), &peer);
+        }
+    }
+    tmr_start(&g_udp_keepalive, BP_UDP_KEEPALIVE_REFRESH_MS, udp_keepalive_refresh, NULL);
+}
+
 int bp_loop_run(void)
 {
     int err;
@@ -2291,7 +2316,12 @@ int bp_loop_run(void)
     g_in_loop = true;
     bp_mtx_unlock(&g_lock);
 
+    tmr_init(&g_udp_keepalive);
+    tmr_start(&g_udp_keepalive, BP_UDP_KEEPALIVE_REFRESH_MS, udp_keepalive_refresh, NULL);
+
     err = re_main(NULL);
+
+    tmr_cancel(&g_udp_keepalive);
 
     bp_mtx_lock(&g_lock);
     g_in_loop = false;
