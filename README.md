@@ -4,7 +4,7 @@ Python bindings for the [baresip](https://github.com/baresip/baresip) SIP stack 
 embeddable SIP user agent for Python applications: registration, inbound and outbound calls,
 programmatic PCM audio and VP8 video access, and DTMF, with an asyncio-native API.
 
-> Current release: `v0.7.0` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
+> Current release: `v0.7.1` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
 > version may break the API, and every break is called out in the CHANGELOG.
 
 ## What this is
@@ -170,6 +170,36 @@ Two deliberate absences. The `100 Trying` that answers an incoming INVITE cannot
 custom headers: the stack sends it automatically, before the application ever sees the
 call — and it is a hop-by-hop response, so a header on it would die at the first proxy
 anyway. Nor can the answer (`200 OK`): the stack has no way to add them yet.
+
+## When a call ends
+
+`call.close_cause` says why, as one of a fixed set: `remote_hangup`, `local_hangup`,
+`rejected`, `failed`, `timeout`, `transferred`. `call.close_reason` is the stack's own text,
+for logs; it is easy to misread, since a far end's ordinary hang-up reads
+`Connection reset by peer [54]`.
+
+A call can end without the application hanging up. Headers for that are set ahead:
+
+```python
+await call.set_hangup_headers({"X-Queue": "sales"})   # for whatever ends the call later
+```
+
+They go on the answer to the far end's BYE, on the BYE sent for a timeout, and on a
+`hangup()` that names none of its own.
+
+**A far end that vanishes.** `Config(rtp_timeout=30)` closes a call whose audio stream
+receives neither RTP nor RTCP for 30 seconds, with cause `timeout`, and the BYE says so
+(`Reason: SIP;cause=408;text="RTP timeout"`). Only audio is timed, a hold by either side
+never trips it, and a call that is answered and never receives audio is closed too.
+`call.set_rtp_timeout(seconds)` gives one call its own value. It is 0, off, by default.
+
+**A hang-up that cannot arrive.** The far end's BYE travels on the path the call was set
+up on, and a NAT forgets a quiet path. The library keeps it open: a double CRLF every 15
+seconds to each UDP peer, and every 20 seconds on each TCP or TLS connection. There is
+nothing to configure. One case it cannot cure: some services close a call's TCP or TLS
+connection whatever is sent on it (Twilio does), and then cannot reach a client behind a
+NAT. There the timeout above is what ends the call; UDP, or a publicly reachable address,
+is what lets the hang-up through.
 
 ## Call context on a transfer
 
