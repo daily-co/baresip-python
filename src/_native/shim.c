@@ -360,6 +360,7 @@ struct bp_slot {
     uint8_t gen;
     bool rtp_timeout_own;    /* a call: its own no-audio timeout was set */
     uint32_t rtp_timeout_ms; /* that timeout; 0 turns detection off */
+    char *close_hdrs;        /* a call: headers set ahead for what ends it */
 };
 
 static struct bp_slot g_slots[BP_HANDLE_SLOTS];
@@ -389,6 +390,7 @@ static uint32_t handle_create(void *ptr, enum bp_obj_type type)
             g_slots[i].type = type;
             g_slots[i].rtp_timeout_own = false;
             g_slots[i].rtp_timeout_ms = 0;
+            g_slots[i].close_hdrs = NULL;
             return handle_pack(i, g_slots[i].gen);
         }
     }
@@ -458,8 +460,23 @@ static void rtp_timeout_arm(struct call *call)
     stream_enable_rtp_timeout(audio_strm(call_audio(call)), ms);
 }
 
+/* The stack reports a no-audio timeout as a closed call with this text and
+ * with no other cause: stream_close() has one caller, the timeout check. */
+#define BP_TIMEOUT_CLOSE_TEXT "rtp stream error"
+
+/* The stack sends the BYE for a timed-out call itself, after it reports the
+ * call closed. Say why on that BYE, beside the headers set ahead. */
+static void rtp_timeout_closing(struct call *call)
+{
+    const struct bp_slot *slot = slot_of_call(call);
+
+    (void)call_set_close_headers(call, "%sReason: SIP;cause=408;text=\"RTP timeout\"\r\n",
+                                 slot && slot->close_hdrs ? slot->close_hdrs : "");
+}
+
 static void slot_clear(uint32_t idx)
 {
+    g_slots[idx].close_hdrs = mem_deref(g_slots[idx].close_hdrs);
     g_slots[idx].ptr = mem_deref(g_slots[idx].ptr);
     g_slots[idx].type = BP_OBJ_NONE;
     g_slots[idx].gen++; /* wraps at 256 by design */
@@ -1147,6 +1164,9 @@ static void bp_bevent_h(enum bevent_ev ev, struct bevent *event, void *arg)
                   call_state(call) == CALL_STATE_ESTABLISHED)))
         rtp_timeout_arm(call);
 
+    if (ev == BEVENT_CALL_CLOSED && call && text && !strcmp(text, BP_TIMEOUT_CLOSE_TEXT))
+        rtp_timeout_closing(call);
+
     emit_stack_event(ev, ua, call, msg, text);
 
     /* The call is over: no later event can reference it, so this is one
@@ -1276,6 +1296,50 @@ static void cmd_handler(int id, void *data, void *arg)
         slot->rtp_timeout_ms = end ? (uint32_t)strtoul(end, NULL, 10) * 1000 : 0;
         if (call_state(call) == CALL_STATE_ESTABLISHED)
             rtp_timeout_arm(call);
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_CALL_SET_CLOSE_HEADERS: {
+        static char hdrs[BP_CLOSE_HEADERS_MAX]; /* re thread only */
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        struct call *call = handle_lookup(h, BP_OBJ_CALL);
+        struct bp_slot *slot = slot_of_call(call);
+        char *line = end ? strchr(end, '\n') : NULL;
+        size_t len = 0;
+        bool too_long = false;
+
+        if (!call || !slot) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        /* Every line after the handle: a header. */
+        hdrs[0] = '\0';
+        line = line ? line + 1 : NULL;
+        while (line && *line) {
+            char *next = strchr(line, '\n');
+            size_t n = next ? (size_t)(next - line) : strlen(line);
+
+            if (len + n + 3 > sizeof(hdrs)) {
+                too_long = true;
+                break;
+            }
+            memcpy(&hdrs[len], line, n);
+            memcpy(&hdrs[len + n], "\r\n", 3);
+            len += n + 2;
+            line = next ? next + 1 : NULL;
+        }
+        if (too_long) {
+            bp_emit(BP_EV_DONE, msg->handle, "{\"error\":\"headers_too_long\"}");
+            break;
+        }
+        slot->close_hdrs = mem_deref(slot->close_hdrs);
+        if (hdrs[0] && str_dup(&slot->close_hdrs, hdrs)) {
+            bp_emit(BP_EV_DONE, msg->handle, "{\"error\":\"nomem\"}");
+            break;
+        }
+        (void)call_set_close_headers(call, "%s", hdrs);
         bp_emit(BP_EV_DONE, msg->handle, NULL);
         break;
     }

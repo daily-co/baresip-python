@@ -712,6 +712,33 @@ class Call:
         """
         await self._end(lib.BP_CMD_CALL_HANGUP, "\n" if headers else "", headers)
 
+    async def set_hangup_headers(self, headers: dict | None) -> None:
+        """Set, ahead of time, the headers for whatever ends the call.
+
+        A call can end without :meth:`hangup` being called: the far end
+        hangs up first, or the no-audio timeout closes the call. Headers
+        set here go on this side's answer to the far end's BYE, on the BYE
+        sent for a timeout (which also carries
+        ``Reason: SIP;cause=408;text="RTP timeout"``), and on a later
+        :meth:`hangup` that names no headers of its own.
+
+        Args:
+            headers: Name to value; None or empty clears them.
+
+        Raises:
+            ValueError: an invalid header name, a header value with a
+                line break, or headers longer than the native layer
+                carries.
+            StaleHandleError: the call is already gone.
+        """
+        ev, payload = await self._runtime.cmd(
+            lib.BP_CMD_CALL_SET_CLOSE_HEADERS, args=f"{self._handle}{header_lines(headers)}"
+        )
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+        if payload is not None and json.loads(payload).get("error") == "headers_too_long":
+            raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
+
     async def _end(self, cmd_id: int, how: str = "", headers: dict | None = None) -> None:
         ev, payload = await self._runtime.cmd(
             cmd_id, args=f"{self._handle}{how}{header_lines(headers)}"

@@ -23,7 +23,7 @@ import pytest
 
 pytest.importorskip("baresip._native")
 
-from test_telephony_gates import CONTAINER, fs_cli
+from test_telephony_gates import CONTAINER, capture_sip_trace, fs_cli
 
 from baresip import Account, Config, Event
 from baresip.runtime import Runtime
@@ -158,6 +158,20 @@ async def test_a_call_that_never_receives_audio_is_closed(agent):
     assert await seconds_until(ended, TIMEOUT * 3) is not None
     assert TIMEOUT - 1 <= time.monotonic() - start <= TIMEOUT + 4
     assert ended.result() == CLOSE_REASON
+
+
+async def test_the_timeout_bye_says_why(agent):
+    _, incoming = await agent()
+    with capture_sip_trace() as records:
+        call, ended, _ = await call_from_switch(incoming, "park()")
+        await call.set_hangup_headers({"X-Queue": "sales"})
+        assert await seconds_until(ended, TIMEOUT * 3) is not None
+        await asyncio.sleep(0.5)
+
+    byes = [r for r in records if "\nBYE " in r or r.startswith("BYE ")]
+    assert byes, "no BYE was sent for the timed-out call"
+    assert 'Reason: SIP;cause=408;text="RTP timeout"' in byes[0]
+    assert "X-Queue: sales" in byes[0]
 
 
 async def test_holds_longer_than_the_timeout_do_not_close_the_call(agent):

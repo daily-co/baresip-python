@@ -28,6 +28,7 @@ from baresip import (
     Config,
     Event,
     Runtime,
+    StaleHandleError,
     UserAgent,
 )
 
@@ -248,6 +249,58 @@ async def test_hangup_without_headers_sends_a_bare_bye(pair):
     bye = await trace.first("BYE ")
     assert bye
     assert "X-" not in bye and "Reason:" not in bye
+
+
+async def test_headers_set_ahead_ride_a_hangup_that_names_none(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await received.hangup()
+
+    await until_closed(placed)
+    assert "\r\nX-Queue: sales\r\n" in await trace.first("BYE ")
+
+
+async def test_headers_set_ahead_ride_the_answer_to_the_far_ends_bye(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await placed.hangup()
+
+    await until_closed(received)
+    await asyncio.sleep(0.2)
+    answers = [m for m in trace.messages if m.startswith("SIP/2.0 200") and " BYE\r\n" in m]
+    assert answers and "\r\nX-Queue: sales\r\n" in answers[0]
+
+
+async def test_headers_set_ahead_can_be_cleared(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await received.set_hangup_headers(None)
+    await received.hangup()
+
+    await until_closed(placed)
+    bye = await trace.first("BYE ")
+    assert bye and "X-Queue" not in bye
+
+
+async def test_headers_set_ahead_are_checked(pair):
+    ring, _ = pair
+    _, received = await connect(ring)
+
+    with pytest.raises(ValueError):
+        await received.set_hangup_headers({"X-A": "1\n2"})
+    with pytest.raises(ValueError):
+        await received.set_hangup_headers({"X-Long": "x" * 4096})
+
+    await received.hangup()
+    await until_closed(received)
+    with pytest.raises(StaleHandleError):
+        await received.set_hangup_headers({"X-A": "1"})
 
 
 async def test_hangup_headers_ride_the_rejection_of_an_unanswered_call(pair):

@@ -160,6 +160,15 @@
  * call, otherwise when the call is established. */
 #define BP_CMD_CALL_SET_RTP_TIMEOUT 26
 
+/* Set, ahead of time, the headers for whatever ends a call later. Args:
+ * first line "HANDLE", every further line one header ("Name: value"); no
+ * header lines clear them. They go on the BYE of a hang-up that names no
+ * headers of its own, on this side's answer to the far end's BYE, and on
+ * the BYE the stack sends for a no-audio timeout, which also carries a
+ * Reason header. Too long a block completes with
+ * {"error":"headers_too_long"} and leaves the earlier headers in place. */
+#define BP_CMD_CALL_SET_CLOSE_HEADERS 27
+
 /* Test-only commands: fixed inputs in, observable events out, so the paths
  * under them — the JSON encoder, the handle table, header extraction — are
  * testable without network traffic. Harmless if sent in production. */
