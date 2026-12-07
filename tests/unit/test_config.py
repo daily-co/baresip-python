@@ -352,3 +352,19 @@ def test_level_names_match_the_runtime():
     from baresip.runtime import LOG_LEVELS
 
     assert set(LOG_LEVELS) == set(LOG_LEVEL_NAMES)
+
+
+def test_a_bare_opus_or_g722_stands_for_the_bundled_codec():
+    aor = Account(
+        user="alice", domain="example.com", password="x", audio_codecs=("Opus", "g722", "pcmu")
+    ).aor()
+
+    assert "audio_codecs=opus/48000/2,g722/16000/1,pcmu;" in aor
+
+
+def test_a_full_codec_spec_is_passed_as_written():
+    aor = Account(
+        user="alice", domain="example.com", password="x", audio_codecs=("opus/48000/1",)
+    ).aor()
+
+    assert "audio_codecs=opus/48000/1;" in aor

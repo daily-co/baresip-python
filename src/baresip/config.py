@@ -105,6 +105,17 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
             raise ValueError(f"{field} contains {ch!r}, which the stack's parser would misread")
 
 
+# The stack reads a bare codec name as 8 kHz mono. These bundled codecs are
+# registered at another rate or channel count, so their bare names matched
+# nothing and the codec was dropped with a warning.
+_BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
+
+
+def _codec_spec(name: str) -> str:
+    """The spec the stack takes for a codec name as the application wrote it."""
+    return _BARE_CODEC_SPECS.get(name.lower(), name)
+
+
 @dataclass(repr=False)
 class Account:
     """One SIP identity: who to register as, where, and how.
@@ -126,11 +137,12 @@ class Account:
             ``register()`` refuses instead of pretending.
         transport: SIP transport toward the domain.
         audio_codecs: Codec preference order, by stack codec name. An empty
-            tuple offers every loaded codec. A bare name implies 8 kHz —
-            codecs registered at other rates need the full
-            ``name/srate/channels`` spec (``"g722/16000/1"``,
-            ``"opus/48000/2"``); a spec that matches nothing is skipped
-            with a native warning.
+            tuple offers every loaded codec. A name is either bare
+            (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
+            ``name/srate/channels`` spec (``"opus/48000/2"``). A bare
+            ``"opus"`` or ``"g722"`` stands for the rate and channels the
+            bundled codec has; any other bare name implies 8 kHz mono. A
+            spec that matches nothing is skipped with a native warning.
         dtmf_mode: How DTMF is sent: RTP telephone-events ("rtpevent"),
             SIP INFO ("info"), or per-call automatic selection ("auto").
         media_encryption: Whether call audio and video are encrypted.
@@ -237,7 +249,7 @@ class Account:
         params.append(f"regint={self.reg_interval}")
         params.append("answermode=manual")
         if self.audio_codecs:
-            params.append("audio_codecs=" + ",".join(self.audio_codecs))
+            params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in self.audio_codecs))
         params.append(f"dtmfmode={self.dtmf_mode}")
         if self.registrar is not None:
             uri = self.registrar
