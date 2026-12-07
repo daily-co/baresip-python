@@ -25,6 +25,7 @@ from baresip import (
     CallDeclined,
     CallFailed,
     CallState,
+    CloseCause,
     Config,
     Event,
     Runtime,
@@ -368,3 +369,49 @@ async def test_bad_arguments_are_refused_and_leave_the_call_alone(pair, argument
 
     assert received.state is not CallState.CLOSED
     await placed.hangup()
+
+
+async def test_a_hang_up_names_its_cause_on_both_sides(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    await placed.hangup()
+
+    await until_closed(received)
+    await until_closed(placed)
+    assert placed.close_cause is CloseCause.LOCAL_HANGUP
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+    assert received.close_reason  # the stack's text is kept beside it
+
+
+async def test_a_refusal_names_its_cause_on_both_sides(pair):
+    ring, _ = pair
+    placed, received = await ring()
+
+    await received.reject(status=603)
+
+    await until_closed(placed)
+    await until_closed(received)
+    assert placed.close_cause is CloseCause.REJECTED
+    assert placed.close_reason.startswith("603")
+    assert received.close_cause is CloseCause.LOCAL_HANGUP
+
+
+async def test_a_cancelled_call_is_a_hang_up_by_the_far_end(pair):
+    ring, _ = pair
+    placed, received = await ring()
+
+    await placed.hangup()
+
+    await until_closed(received)
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+
+
+async def test_a_call_has_no_cause_until_it_closes(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    assert placed.close_cause is None and placed.close_reason is None
+
+    await received.hangup()
+    await until_closed(placed)

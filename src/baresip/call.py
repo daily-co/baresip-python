@@ -247,6 +247,10 @@ _DTMF_TONE_MS = 100
 # The stack's exact CALL_CLOSED text for a successful transfer (its
 # spelling, one r — matched verbatim).
 _TRANSFER_SUCCESS = "Call transfered"
+# Its text for a call closed by the no-audio timeout, and nothing else.
+_TIMEOUT_CLOSE = "rtp stream error"
+# A far end's refusal closes the call with "<status> <reason>".
+_REFUSAL = re.compile(r"[3-6]\d\d\b")
 
 
 @dataclass(frozen=True)
@@ -347,6 +351,29 @@ class DigitEvent:
     duration_ms: int
 
 
+class CloseCause(enum.Enum):
+    """Why a call ended, as one of a fixed set of causes.
+
+    The stack reports a call's end as free text
+    (:attr:`Call.close_reason`), which differs by cause in ways that are
+    easy to misread: a far end's ordinary hang-up reads "Connection reset
+    by peer". This names the cause.
+    """
+
+    REMOTE_HANGUP = "remote_hangup"
+    """The far end ended the call: a BYE, or a CANCEL before the answer."""
+    LOCAL_HANGUP = "local_hangup"
+    """This side ended it, with :meth:`Call.hangup` or :meth:`Call.reject`."""
+    REJECTED = "rejected"
+    """The far end refused a call this side placed; the status is in the text."""
+    FAILED = "failed"
+    """A call this side placed never connected, for another reason."""
+    TIMEOUT = "timeout"
+    """No audio arrived for ``rtp_timeout`` seconds."""
+    TRANSFERRED = "transferred"
+    """The call was handed over by a transfer that completed."""
+
+
 class CallState(enum.Enum):
     """Where a call is in its life; advanced only by stack events."""
 
@@ -394,6 +421,7 @@ class Call:
         self._handle = handle
         self._ua_handle = ua_handle
         self._state = state
+        self._incoming = state is CallState.INCOMING
         self._on_hold = False
         self._remote_on_hold = False
         self._media_encrypted = False
@@ -401,6 +429,8 @@ class Call:
         self._transfer_request: TransferRequest | None = None
         self._transfer_req_listeners: list = []
         self._close_reason: str | None = None
+        self._close_cause: CloseCause | None = None
+        self._ended_locally = False
         self._audio: CallAudio | None = None
         self._video: CallVideo | None = None
         self._listeners: list = []
@@ -475,6 +505,30 @@ class Call:
         return self._remote_on_hold
 
     @property
+    def close_reason(self) -> str | None:
+        """The stack's own text for why the call ended; None until it closes.
+
+        Free text, for logs. Branch on :attr:`close_cause`.
+        """
+        return self._close_reason
+
+    @property
+    def close_cause(self) -> CloseCause | None:
+        """Why the call ended; None until it closes."""
+        return self._close_cause
+
+    def _cause_of_close(self, text: str, was_established: bool) -> CloseCause:
+        if text == _TIMEOUT_CLOSE:
+            return CloseCause.TIMEOUT
+        if text == _TRANSFER_SUCCESS:
+            return CloseCause.TRANSFERRED
+        if self._ended_locally:
+            return CloseCause.LOCAL_HANGUP
+        if was_established or self._incoming:
+            return CloseCause.REMOTE_HANGUP
+        return CloseCause.REJECTED if _REFUSAL.match(text) else CloseCause.FAILED
+
+    @property
     def final_stats(self) -> CallStats | None:
         """The call's closing statistics report; None until it closes.
 
@@ -495,6 +549,8 @@ class Call:
                 "call": self._handle,
                 "sip_call_id": self.call_id,
                 "peer": self.peer,
+                "close_cause": self._close_cause.value if self._close_cause else None,
+                "close_reason": self._close_reason,
                 "mos_estimate": stats.mos_estimate,
                 **{f: getattr(stats, f) for f in stats.__dataclass_fields__},
             },
@@ -554,6 +610,9 @@ class Call:
             # is nothing left to accept.
             self._transfer_request = None
         elif event.event is Event.CALL_CLOSED:
+            self._close_cause = self._cause_of_close(
+                event.text or "", self._state is CallState.ESTABLISHED
+            )
             self._state = CallState.CLOSED
             self._close_reason = event.text
             if event.stats:
@@ -740,6 +799,7 @@ class Call:
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
 
     async def _end(self, cmd_id: int, how: str = "", headers: dict | None = None) -> None:
+        self._ended_locally = True
         ev, payload = await self._runtime.cmd(
             cmd_id, args=f"{self._handle}{how}{header_lines(headers)}"
         )

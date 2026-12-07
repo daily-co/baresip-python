@@ -25,7 +25,7 @@ pytest.importorskip("baresip._native")
 
 from test_telephony_gates import CONTAINER, capture_sip_trace, fs_cli
 
-from baresip import Account, Config, Event
+from baresip import Account, CloseCause, Config, Event
 from baresip.runtime import Runtime
 from baresip.ua import UserAgent
 
@@ -128,6 +128,7 @@ async def test_a_far_end_that_goes_dead_closes_the_call(agent):
     assert took is not None, "the dead call was never closed"
     assert TIMEOUT - 1 <= took <= TIMEOUT + 3
     assert ended.result() == CLOSE_REASON
+    assert call.close_cause is CloseCause.TIMEOUT
 
 
 async def test_with_no_timeout_a_dead_call_stays_open(agent):
