@@ -158,3 +158,20 @@ def test_dial_rejects_unsendable_input():
                 loop.run_until_complete(ua.dial(uri, headers=headers))
     finally:
         loop.close()
+
+
+@pytest.mark.parametrize(
+    ("message", "line"),
+    [
+        ("registration failed: 403 Forbidden", "registration failed: 403 Forbidden"),
+        (
+            "no registration outcome within 5 s",
+            "registration failed: no registration outcome within 5 s",
+        ),
+        ("registration failed: 100% lost", "registration failed: 100%% lost"),
+    ],
+)
+def test_a_registration_failure_is_logged_with_its_prefix_once(message, line):
+    from baresip.ua import _said_once
+
+    assert _said_once("registration failed", Exception(message)) == line

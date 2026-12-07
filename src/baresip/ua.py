@@ -56,6 +56,12 @@ _TLS_TARGET = re.compile(r"\bsips:|;transport=tls\b", re.IGNORECASE)
 _TRANSFER_POLICIES = ("manual", "auto", "reject")
 
 
+def _said_once(what: str, exc: Exception) -> str:
+    """A log line that says ``what`` once: some errors already start with it."""
+    text = str(exc).replace("%", "%%")
+    return text if text.startswith(what) else f"{what}: {text}"
+
+
 class UserAgent:
     """One SIP identity: an account that can register and receive calls.
 
@@ -196,7 +202,7 @@ class UserAgent:
                 raise RegistrationError(f"no registration outcome within {timeout:g} s") from None
         except RegistrationError as exc:
             exc = await self._explain_tls_failure(exc)
-            logger.error("registration failed: %s", exc, extra={"ua": self._handle})
+            logger.error(_said_once("registration failed", exc), extra={"ua": self._handle})
             raise exc from None
         finally:
             self._runtime.unsubscribe(listener)
@@ -231,7 +237,7 @@ class UserAgent:
             except TimeoutError:
                 raise RegistrationError(f"no unregistration outcome within {timeout:g} s") from None
         except RegistrationError as exc:
-            logger.error("unregistration failed: %s", exc, extra={"ua": self._handle})
+            logger.error(_said_once("unregistration failed", exc), extra={"ua": self._handle})
             raise
         finally:
             self._runtime.unsubscribe(listener)
