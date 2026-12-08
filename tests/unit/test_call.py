@@ -19,7 +19,7 @@ native = pytest.importorskip("baresip._native")
 
 import baresip.call as call_module
 from baresip import BaresipError, CallFailed, Event, StackEvent, UnsupportedFeatureError
-from baresip.call import Call, CallState, _parse_refer_to
+from baresip.call import Call, CallState, CloseCause, _parse_refer_to
 from baresip.runtime import Runtime
 
 INCOMING = StackEvent(
@@ -307,3 +307,36 @@ async def test_wait_established_timeout_maps_to_calltimeout():
     call = outgoing_call()  # nothing will ever answer; hangup attempt is best-effort
     with pytest.raises(CallTimeout):
         await call.wait_established(timeout=0.05)
+
+
+def closed_with(call: Call, text: str, established: bool = False) -> Call:
+    if established:
+        call._on_stack_event(event_for(call, Event.CALL_ESTABLISHED))
+    call._on_stack_event(StackEvent(event=Event.CALL_CLOSED, ua=7, call=call.handle, text=text))
+    return call
+
+
+@pytest.mark.parametrize(
+    ("text", "established", "cause"),
+    [
+        ("rtp stream error", True, CloseCause.TIMEOUT),
+        ("Call transfered", True, CloseCause.TRANSFERRED),
+        ("Connection reset by peer [54]", True, CloseCause.REMOTE_HANGUP),
+        ("486 Busy Here", False, CloseCause.REJECTED),
+        ("603 Decline", False, CloseCause.REJECTED),
+        ("Connection refused [61]", False, CloseCause.FAILED),
+        ("Operation timed out [60]", False, CloseCause.FAILED),
+        ("", False, CloseCause.FAILED),
+    ],
+)
+def test_a_placed_call_names_why_it_closed(text, established, cause):
+    call = closed_with(outgoing_call(), text, established)
+
+    assert call.close_cause is cause
+    assert call.close_reason == text
+
+
+def test_a_received_call_the_caller_gives_up_on_is_a_hang_up_by_the_far_end():
+    assert closed_with(incoming_call(), "Connection reset by peer [54]").close_cause is (
+        CloseCause.REMOTE_HANGUP
+    )

@@ -105,6 +105,21 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
             raise ValueError(f"{field} contains {ch!r}, which the stack's parser would misread")
 
 
+# The stack reads a bare codec name as 8 kHz mono. These bundled codecs are
+# registered at another rate or channel count, so their bare names matched
+# nothing and the codec was dropped with a warning.
+_BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
+
+# The longest no-audio timeout, in seconds: the stack counts it in
+# milliseconds in 32 bits.
+RTP_TIMEOUT_MAX = 0xFFFFFFFF // 1000
+
+
+def _codec_spec(name: str) -> str:
+    """The spec the stack takes for a codec name as the application wrote it."""
+    return _BARE_CODEC_SPECS.get(name.lower(), name)
+
+
 @dataclass(repr=False)
 class Account:
     """One SIP identity: who to register as, where, and how.
@@ -126,11 +141,12 @@ class Account:
             ``register()`` refuses instead of pretending.
         transport: SIP transport toward the domain.
         audio_codecs: Codec preference order, by stack codec name. An empty
-            tuple offers every loaded codec. A bare name implies 8 kHz —
-            codecs registered at other rates need the full
-            ``name/srate/channels`` spec (``"g722/16000/1"``,
-            ``"opus/48000/2"``); a spec that matches nothing is skipped
-            with a native warning.
+            tuple offers every loaded codec. A name is either bare
+            (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
+            ``name/srate/channels`` spec (``"opus/48000/2"``). A bare
+            ``"opus"`` or ``"g722"`` stands for the rate and channels the
+            bundled codec has; any other bare name implies 8 kHz mono. A
+            spec that matches nothing is skipped with a native warning.
         dtmf_mode: How DTMF is sent: RTP telephone-events ("rtpevent"),
             SIP INFO ("info"), or per-call automatic selection ("auto").
         media_encryption: Whether call audio and video are encrypted.
@@ -237,7 +253,7 @@ class Account:
         params.append(f"regint={self.reg_interval}")
         params.append("answermode=manual")
         if self.audio_codecs:
-            params.append("audio_codecs=" + ",".join(self.audio_codecs))
+            params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in self.audio_codecs))
         params.append(f"dtmfmode={self.dtmf_mode}")
         if self.registrar is not None:
             uri = self.registrar
@@ -325,14 +341,20 @@ class Config:
             application owns the value — supply the same one across
             restarts for a stable identity; the library never invents
             it. None (the default) sends no instance parameter.
-        rtp_timeout: Seconds without received RTP after which a call is
+        rtp_timeout: Seconds without received audio after which a call is
             declared dead and closed (close reason ``"rtp stream
-            error"``). RTP normally flows continuously — even silence is
-            packetized — so this catches peers that vanish without a BYE:
-            a crashed device, a network partition, an expired NAT
-            binding. Direction-aware: a stream that is not receiving by
-            negotiation (held, send-only) is not checked. 0 (the
-            default) disables detection.
+            error"``). It catches a far end that vanishes without a BYE,
+            and a BYE that cannot arrive because the path it would travel
+            on has gone. Only the audio stream is timed, so a video stream
+            that carries no picture never closes a call. RTCP counts as
+            well as RTP, so a far end that sends reports and no audio is
+            alive. The clock starts when the call is established and
+            starts again whenever the call's media changes, so a hold by
+            either side never trips it, however long; a call that is
+            answered and never receives audio is closed after this many
+            seconds. :meth:`Call.set_rtp_timeout
+            <baresip.call.Call.set_rtp_timeout>` gives one call a value
+            of its own. 0 (the default) disables detection.
         video_source: Camera-side override as "module" or
             "module,device": ``"avcapture"`` on macOS or ``"v4l2"`` on
             Linux captures a real camera (device: a camera index/name
@@ -432,8 +454,10 @@ class Config:
             raise TypeError(f"extra_config_text must be a str, got {self.extra_config_text!r}")
         if isinstance(self.rtp_timeout, bool) or not isinstance(self.rtp_timeout, int):
             raise TypeError(f"rtp_timeout must be an int, got {self.rtp_timeout!r}")
-        if self.rtp_timeout < 0:
-            raise ValueError(f"rtp_timeout must be >= 0, got {self.rtp_timeout}")
+        if not 0 <= self.rtp_timeout <= RTP_TIMEOUT_MAX:
+            raise ValueError(
+                f"rtp_timeout must be from 0 to {RTP_TIMEOUT_MAX}, got {self.rtp_timeout}"
+            )
         if (
             len(self.video_size) != 2
             or not all(isinstance(v, int) and v > 0 for v in self.video_size)
@@ -465,9 +489,6 @@ class Config:
         # the key unset would silently cap concurrency.
         limit = self.max_concurrent_calls or 0  # 0 = unlimited
         w, h = self.video_size
-        # Only when enabled: the stack's compiled default is already
-        # 0 (detection off), so an absent key changes nothing.
-        timeout = f"rtp_timeout {self.rtp_timeout}\n" if self.rtp_timeout else ""
         iface = f"net_interface {self.net_interface}\n" if self.net_interface else ""
         extra = self.extra_config_text
         if extra and not extra.endswith("\n"):
@@ -477,7 +498,6 @@ class Config:
             f"audio_source {source}\n"
             f"audio_player {player}\n"
             f"call_max_calls {limit}\n"
-            f"{timeout}"
             # Video is inert until a call is made or answered with
             # video=True; the vidmem driver carries frames to and from
             # Python (call.video) on such calls.

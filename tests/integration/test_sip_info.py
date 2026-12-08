@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("baresip._native")
 
-from baresip import Account, Config, InfoEvent
+from baresip import Account, CloseCause, Config, Event, InfoEvent
 from baresip.runtime import Runtime
 from baresip.ua import UserAgent
 
@@ -158,3 +158,30 @@ async def test_a_body_longer_than_one_event_value_arrives_whole(bench_call):
 
     await until(lambda: received)
     assert received[0].body == body.encode()
+
+
+async def test_an_info_that_gets_no_answer_ends_the_call_as_failed():
+    runtime = Runtime()
+    await runtime.start(Config(net_interface="127.0.0.1", audio_source="ausine,440"))
+    try:
+        account = Account(user="1003", password="bench1234", domain=DOMAIN, dtmf_mode="info")
+        ua = await UserAgent.create(runtime, account)
+        await ua.register()
+        call = await ua.dial(f"sip:9196@{DOMAIN}")
+        await call.wait_established()
+        ended = asyncio.get_running_loop().create_future()
+        call.on(lambda e: e.event is Event.CALL_CLOSED and not ended.done() and ended.set_result(0))
+        await asyncio.sleep(1)
+
+        # The switch stops answering; the INFO's transaction times out.
+        await asyncio.to_thread(subprocess.run, ["docker", "pause", CONTAINER], check=False)
+        await call.send_dtmf("1")
+        await asyncio.wait_for(ended, 45)
+
+        assert call.close_cause is CloseCause.FAILED
+    finally:
+        await asyncio.to_thread(
+            subprocess.run, ["docker", "unpause", CONTAINER], capture_output=True, check=False
+        )
+        await fs_cli("hupall NORMAL_CLEARING")
+        await runtime.close()

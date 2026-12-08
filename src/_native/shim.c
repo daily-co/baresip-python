@@ -358,6 +358,9 @@ struct bp_slot {
     void *ptr; /* holds a reference; NULL = slot free */
     enum bp_obj_type type;
     uint8_t gen;
+    bool rtp_timeout_own;    /* a call: its own no-audio timeout was set */
+    uint32_t rtp_timeout_ms; /* that timeout; 0 turns detection off */
+    char *close_hdrs;        /* a call: headers set ahead for what ends it */
 };
 
 static struct bp_slot g_slots[BP_HANDLE_SLOTS];
@@ -385,6 +388,9 @@ static uint32_t handle_create(void *ptr, enum bp_obj_type type)
         if (!g_slots[i].ptr) {
             g_slots[i].ptr = mem_ref(ptr);
             g_slots[i].type = type;
+            g_slots[i].rtp_timeout_own = false;
+            g_slots[i].rtp_timeout_ms = 0;
+            g_slots[i].close_hdrs = NULL;
             return handle_pack(i, g_slots[i].gen);
         }
     }
@@ -421,8 +427,81 @@ static void *handle_lookup(uint32_t handle, enum bp_obj_type type)
     return slot->ptr;
 }
 
+/* No-audio timeout.
+ *
+ * The stack's own setting (rtp_timeout) is runtime-wide and arms every
+ * stream of a call, video included, so a peer that sends no picture ends
+ * the call; and a stream that is not receiving is skipped without its
+ * clock being refreshed, so the first check after a long hold sees the
+ * whole hold as silence. That setting therefore stays off, and the timeout
+ * is armed here instead: on the audio stream only, per call, when the call
+ * is established and again whenever its media changes. Arming stamps the
+ * clock with "now", which is what restarts it after a hold. RTCP refreshes
+ * the same clock as RTP, so a far end that sends reports and no audio is
+ * alive. */
+static uint32_t g_rtp_timeout_ms = 0; /* for calls with no timeout of their own */
+
+static struct bp_slot *slot_of_call(const struct call *call)
+{
+    uint32_t i;
+
+    for (i = 1; call && i < BP_HANDLE_SLOTS; i++) {
+        if (g_slots[i].ptr == call && g_slots[i].type == BP_OBJ_CALL)
+            return &g_slots[i];
+    }
+    return NULL;
+}
+
+static void rtp_timeout_arm(struct call *call)
+{
+    const struct bp_slot *slot = slot_of_call(call);
+    bool own = slot && slot->rtp_timeout_own;
+    uint32_t ms = own ? slot->rtp_timeout_ms : g_rtp_timeout_ms;
+
+    /* Nothing set here: leave the audio stream as the stack armed it, which
+     * it does when its own setting is given as raw configuration. Arming
+     * with 0 would cancel that. */
+    if (!own && !ms)
+        return;
+
+    stream_enable_rtp_timeout(audio_strm(call_audio(call)), ms);
+}
+
+/* The stack reports a no-audio timeout as a closed call with this text and
+ * with no other cause: stream_close() has one caller, the timeout check. */
+#define BP_TIMEOUT_CLOSE_TEXT "rtp stream error"
+
+/* The stack sends the BYE for a timed-out call itself, after it reports the
+ * call closed. Say why on that BYE, beside the headers set ahead. */
+static void rtp_timeout_closing(struct call *call)
+{
+    const struct bp_slot *slot = slot_of_call(call);
+
+    (void)call_set_close_headers(call, "%sReason: SIP;cause=408;text=\"RTP timeout\"\r\n",
+                                 slot && slot->close_hdrs ? slot->close_hdrs : "");
+}
+
+/* Keep the UDP path of a live call open (a carried patch on re).
+ *
+ * The stack sends a keepalive to an address for a limited time after the
+ * last request sent there, and to none it only answered. A call can be
+ * quiet for longer, and a call this side received may have sent no request.
+ * So each live call over UDP asks for it: when it arrives, when it is
+ * established, and on a timer while it lives. */
+static void call_path_keep(const struct call *call)
+{
+    struct sa peer;
+
+    if (call_transp(call) != SIP_TRANSP_UDP)
+        return;
+
+    if (!call_msg_src(call, &peer) && sa_isset(&peer, SA_ALL))
+        sip_keepalive_udp_refresh(uag_sip(), &peer);
+}
+
 static void slot_clear(uint32_t idx)
 {
+    g_slots[idx].close_hdrs = mem_deref(g_slots[idx].close_hdrs);
     g_slots[idx].ptr = mem_deref(g_slots[idx].ptr);
     g_slots[idx].type = BP_OBJ_NONE;
     g_slots[idx].gen++; /* wraps at 256 by design */
@@ -1102,6 +1181,20 @@ static void bp_bevent_h(enum bevent_ev ev, struct bevent *event, void *arg)
     if (ev == BEVENT_CALL_ESTABLISHED && call)
         bp_vidmem_call_established(call);
 
+    /* The no-audio timeout starts with the call and restarts with every
+     * change of its media: a hold or resume by either side, a renegotiation. */
+    if (call && (ev == BEVENT_CALL_ESTABLISHED ||
+                 ((ev == BEVENT_CALL_REMOTE_SDP || ev == BEVENT_CALL_LOCAL_SDP ||
+                   ev == BEVENT_CALL_HOLD || ev == BEVENT_CALL_RESUME) &&
+                  call_state(call) == CALL_STATE_ESTABLISHED)))
+        rtp_timeout_arm(call);
+
+    if (ev == BEVENT_CALL_CLOSED && call && text && !strcmp(text, BP_TIMEOUT_CLOSE_TEXT))
+        rtp_timeout_closing(call);
+
+    if (call && (ev == BEVENT_CALL_INCOMING || ev == BEVENT_CALL_ESTABLISHED))
+        call_path_keep(call);
+
     emit_stack_event(ev, ua, call, msg, text);
 
     /* The call is over: no later event can reference it, so this is one
@@ -1207,6 +1300,74 @@ static void cmd_handler(int id, void *data, void *arg)
             break;
         }
         str_ncpy(cfg->sip.uuid, msg->json, sizeof(cfg->sip.uuid));
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_SET_RTP_TIMEOUT: {
+        g_rtp_timeout_ms = msg->json ? (uint32_t)strtoul(msg->json, NULL, 10) * 1000 : 0;
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_CALL_SET_RTP_TIMEOUT: {
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        struct call *call = handle_lookup(h, BP_OBJ_CALL);
+        struct bp_slot *slot = slot_of_call(call);
+
+        if (!call || !slot) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        slot->rtp_timeout_own = true;
+        slot->rtp_timeout_ms = end ? (uint32_t)strtoul(end, NULL, 10) * 1000 : 0;
+        if (call_state(call) == CALL_STATE_ESTABLISHED)
+            rtp_timeout_arm(call);
+        bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
+    case BP_CMD_CALL_SET_CLOSE_HEADERS: {
+        static char hdrs[BP_CLOSE_HEADERS_MAX]; /* re thread only */
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        struct call *call = handle_lookup(h, BP_OBJ_CALL);
+        struct bp_slot *slot = slot_of_call(call);
+        char *line = end ? strchr(end, '\n') : NULL;
+        size_t len = 0;
+        bool too_long = false;
+
+        if (!call || !slot) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        /* Every line after the handle: a header. */
+        hdrs[0] = '\0';
+        line = line ? line + 1 : NULL;
+        while (line && *line) {
+            char *next = strchr(line, '\n');
+            size_t n = next ? (size_t)(next - line) : strlen(line);
+
+            if (len + n + 3 > sizeof(hdrs)) {
+                too_long = true;
+                break;
+            }
+            memcpy(&hdrs[len], line, n);
+            memcpy(&hdrs[len + n], "\r\n", 3);
+            len += n + 2;
+            line = next ? next + 1 : NULL;
+        }
+        if (too_long) {
+            bp_emit(BP_EV_DONE, msg->handle, "{\"error\":\"headers_too_long\"}");
+            break;
+        }
+        slot->close_hdrs = mem_deref(slot->close_hdrs);
+        if (hdrs[0] && str_dup(&slot->close_hdrs, hdrs)) {
+            bp_emit(BP_EV_DONE, msg->handle, "{\"error\":\"nomem\"}");
+            break;
+        }
+        (void)call_set_close_headers(call, "%s", hdrs);
         bp_emit(BP_EV_DONE, msg->handle, NULL);
         break;
     }
@@ -2139,6 +2300,25 @@ out:
     return err;
 }
 
+/* See call_path_keep(): every live call, once a minute. */
+#define BP_PATH_KEEP_MS 60000
+
+static struct tmr g_path_keep;
+
+static void path_keep_tick(void *arg)
+{
+    struct le *ule;
+
+    (void)arg;
+    for (ule = list_head(uag_list()); ule; ule = ule->next) {
+        struct le *cle;
+
+        for (cle = list_head(ua_calls(ule->data)); cle; cle = cle->next)
+            call_path_keep(cle->data);
+    }
+    tmr_start(&g_path_keep, BP_PATH_KEEP_MS, path_keep_tick, NULL);
+}
+
 int bp_loop_run(void)
 {
     int err;
@@ -2158,7 +2338,12 @@ int bp_loop_run(void)
     g_in_loop = true;
     bp_mtx_unlock(&g_lock);
 
+    tmr_init(&g_path_keep);
+    tmr_start(&g_path_keep, BP_PATH_KEEP_MS, path_keep_tick, NULL);
+
     err = re_main(NULL);
+
+    tmr_cancel(&g_path_keep);
 
     bp_mtx_lock(&g_lock);
     g_in_loop = false;

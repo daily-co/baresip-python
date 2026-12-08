@@ -4,6 +4,103 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [0.7.1] - unreleased
+
+### Upgrading from 0.7.0
+
+No call, account or configuration code has to change. What behaves differently
+on the wire:
+
+1. **Keepalive packets are sent.** Every address a SIP request goes to over
+   UDP, and the far end of every live call over UDP, is sent a double CRLF
+   every 15 seconds; every established TCP or TLS connection is sent one every
+   20 seconds. They ask for no answer and a SIP element ignores them. There is
+   no setting to turn them off.
+2. **`rtp_timeout` times audio only, and survives a hold.** A value that was
+   left at 0 because a long hold or a video stream without a picture closed
+   calls can now be set. `Config.rtp_timeout` is still 0 by default.
+3. **A bare `"opus"` or `"g722"` in `audio_codecs` now offers that codec.**
+   It used to be dropped with a warning, so an account that listed it starts
+   offering it.
+4. **The BYE sent for a timeout carries a `Reason` header.**
+
+What this release does not do is listed under "Known issues" below.
+
+### Added
+
+- `Call.close_cause` names why a call ended, as a `CloseCause`: `remote_hangup`,
+  `local_hangup`, `rejected`, `failed`, `timeout` or `transferred`.
+  `remote_hangup` means the far end sent a BYE or a CANCEL; a call the stack
+  closed on an error is `failed`.
+  `Call.close_reason` is the stack's own text. Both are on the call's closing
+  log record. The stack's text is easy to misread: a far end's ordinary
+  hang-up reads `Connection reset by peer [54]`.
+- `Call.set_rtp_timeout(seconds)` gives one call a no-audio timeout of its
+  own; 0 turns detection off for that call.
+- `Call.set_hangup_headers(headers)` sets headers before the call ends. They
+  go on this side's answer to the far end's BYE, on the BYE sent for a
+  timeout, and on a `hangup()` that names none of its own.
+
+### Changed
+
+- The no-audio timeout (`Config.rtp_timeout`) is applied by the library, not
+  handed to the stack:
+  - Only a call's audio stream is timed. A video stream that carries no
+    picture no longer closes the call.
+  - The clock starts when the call is established and starts again whenever
+    its media changes, so a hold by either side never trips it, however long.
+    Before, the first check after a hold longer than the timeout closed the
+    call unless the far end's audio arrived first.
+  - RTCP counts as well as RTP.
+  - A call that is answered and never receives audio is closed after the
+    timeout.
+  - An `rtp_timeout` line in `Config.extra_config_text` still arms the stack's
+    own timeout, with the old behaviour.
+- The BYE the stack sends for a timed-out call carries
+  `Reason: SIP;cause=408;text="RTP timeout"`.
+
+### Fixed
+
+- A far end's hang-up on a quiet call over UDP now arrives. A NAT drops a UDP
+  mapping after 30 to 120 seconds without traffic, so the BYE was lost and
+  the call stayed open on this side; a call to a registered account could be
+  missed between two refreshes. The path is now kept open (see "Upgrading").
+  The keepalive to an address runs while a call with it lives, and for 65
+  minutes after the last SIP request sent to it. Answering a request does
+  not start one, and at most 32 addresses are kept alive per socket: a new
+  one takes the place of the one whose keepalive ends first.
+- A call's TCP or TLS connection is no longer closed for being quiet. The
+  stack closed a connection that received nothing for 15 minutes, so a longer
+  call lost the far end's BYE. Shown against Daily's SIP servers: a hang-up
+  17 minutes into a quiet TLS call was lost without the ping and arrived
+  with it. This holds for every TCP or TLS connection, not only a call's:
+  this side no longer closes one for being quiet, and leaves that to the far
+  end.
+- A bare `"opus"` or `"g722"` in `Account.audio_codecs` is accepted. It was
+  read as 8 kHz mono, matched nothing, and logged
+  `audio codec not found: opus/8000/1`.
+- A registration failure is logged with its prefix once, not as
+  `registration failed: registration failed: ...`.
+
+### Known issues
+
+- **Twilio over TCP or TLS, from behind a NAT, without registering:** a far
+  end's hang-up does not reach this side. Twilio closes the call's signalling
+  connection within seconds to minutes whatever is sent on it (measured: 36,
+  147, 156 and 188 seconds, with the ping and with SIP OPTIONS), and cannot
+  open one to a client behind a NAT. Set `rtp_timeout` so the call ends when
+  the far end's audio stops, or use UDP, or give Twilio a publicly reachable
+  address.
+- `Config.rtp_timeout` is still 0 by default, so a call whose far end
+  vanishes stays open until the application ends it.
+- A SIP INFO request that gets no answer ends the call it was sent in; the
+  call's `close_cause` is `failed`.
+- The no-audio timeout was not tested against an `RTP/AVPF` offer, and the
+  ping was tested at the stack's real 15-minute limit only against Daily's
+  servers, not on the bench.
+- The other known issues of 0.7.0 stand, except the first (signalling lost
+  over UDP behind a NAT), which this release fixes.
+
 ## [0.7.0] - 2026-11-27
 
 ### Upgrading from 0.6.1

@@ -1,0 +1,275 @@
+sip: keep the UDP path to a peer open with a double CRLF
+
+A NAT between this side and a server forgets a UDP mapping after some
+seconds without traffic, commonly 30 to 120. What the server sends after
+that is dropped at the NAT: the BYE of a call that has been quiet for a
+minute, or a call to an account whose registration refresh is minutes
+away. The far end ends the call and this side never learns of it.
+
+Every address a SIP request is sent to over UDP is now sent a double
+CRLF every 15 seconds. A SIP element ignores it (this stack drops a
+datagram of four bytes or fewer before parsing), and it asks for no
+answer. The keepalive to an address stops 65 minutes after the last SIP
+request sent to it, which is longer than the longest registration
+interval in use, so a registered account's path stays open for as long
+as it refreshes.
+
+A response does not start a keepalive. Anyone can send this side a
+request, and its reply must not make this side keep a stranger's path
+open, or send datagrams to a source address that was forged.
+
+A dialog can stay quiet for longer than 65 minutes, and in a call this
+side received it may have sent no request at all.
+sip_keepalive_udp_refresh() starts or extends the keepalive to an
+address; an application calls it for its live calls over UDP.
+
+At most 32 addresses are kept alive per UDP socket. A new one takes the
+place of the one whose keepalive ends first.
+
+Origin: written for baresip-python; offered upstream separately.
+libre is BSD-3-Clause; this patch is offered under the same terms.
+
+--- a/include/re_sip.h	2026-12-07 19:06:17
++++ b/include/re_sip.h	2026-12-07 19:06:17
+@@ -448,6 +448,7 @@
+ int sip_keepalive_start(struct sip_keepalive **kap, struct sip *sip,
+ 			const struct sip_msg *msg, uint32_t interval,
+ 			sip_keepalive_h *kah, void *arg);
++void sip_keepalive_udp_refresh(struct sip *sip, const struct sa *addr);
+ 
+ /* sip_conncfg */
+ int sip_conncfg_set(struct sip *sip, const struct sa *paddr,
+--- a/src/sip/transp.c	2026-12-07 19:06:17
++++ b/src/sip/transp.c	2026-12-08 14:35:45
+@@ -37,6 +37,9 @@
+ 	TCP_IDLE_TIMEOUT      = 900,
+ 	TCP_KEEPALIVE_TIMEOUT = 10,
+ 	TCP_KEEPALIVE_INTVAL  = 120,
++	UDP_KEEPALIVE_INTVAL  = 15,
++	UDP_KEEPALIVE_TTL     = 3900,
++	UDP_KEEPALIVE_PEERS   = 32,
+ 	TCP_BUFSIZE_MAX       = 65536,
+ };
+ 
+@@ -62,6 +65,8 @@
+ 	void *sock;
+ 	enum sip_transp tp;
+ 	uint8_t tos;
++	struct list udpkal;      /* UDP peers kept alive (struct udp_peer) */
++	struct tmr tmr_udpka;
+ 
+ 	struct http_cli *http_cli;
+ 	struct http_sock *http_sock;
+@@ -107,6 +112,127 @@
+ {
+ 	(void)err;
+ 	(void)arg;
++}
++
++
++/*
++ * UDP keepalive.
++ *
++ * A NAT between this side and a server forgets a UDP mapping after some
++ * seconds without traffic, commonly 30 to 120. A request the server
++ * sends after that (the BYE of a quiet call, a call to a registered
++ * account) is dropped at the NAT. Every address a SIP request was sent
++ * to over UDP is therefore sent a double CRLF, which a SIP element
++ * ignores, every UDP_KEEPALIVE_INTVAL seconds, until
++ * UDP_KEEPALIVE_TTL seconds have passed since the last request sent to
++ * it or since sip_keepalive_udp_refresh() was last called for it.
++ *
++ * A response does not start a keepalive: anyone can send this side a
++ * request, and the reply must not make it keep a stranger's path open.
++ * At most UDP_KEEPALIVE_PEERS addresses are kept alive per socket; a new
++ * one takes the place of the one whose keepalive ends first.
++ */
++struct udp_peer {
++	struct le le;
++	struct sa addr;
++	uint64_t until;
++};
++
++
++static void udp_peer_destructor(void *arg)
++{
++	struct udp_peer *peer = arg;
++
++	list_unlink(&peer->le);
++}
++
++
++static struct udp_peer *udp_peer_find(const struct sip_transport *transp,
++				      const struct sa *addr)
++{
++	struct le *le;
++
++	for (le = list_head(&transp->udpkal); le; le = le->next) {
++
++		struct udp_peer *peer = le->data;
++
++		if (sa_cmp(&peer->addr, addr, SA_ALL))
++			return peer;
++	}
++
++	return NULL;
++}
++
++
++static void udp_keepalive_handler(void *arg)
++{
++	struct sip_transport *transp = arg;
++	const uint64_t now = tmr_jiffies();
++	struct le *le = list_head(&transp->udpkal);
++
++	while (le) {
++
++		struct udp_peer *peer = le->data;
++		struct mbuf mb;
++
++		le = le->next;
++
++		if (now >= peer->until) {
++			mem_deref(peer);
++			continue;
++		}
++
++		mb.buf  = crlfcrlf;
++		mb.size = sizeof(crlfcrlf);
++		mb.pos  = 0;
++		mb.end  = 4;
++
++		(void)udp_send(transp->sock, &peer->addr, &mb);
++	}
++
++	if (!list_isempty(&transp->udpkal))
++		tmr_start(&transp->tmr_udpka, UDP_KEEPALIVE_INTVAL * 1000,
++			  udp_keepalive_handler, transp);
++}
++
++
++/* Keep the path to addr open for a keepalive period from now */
++static void udp_peer_keep(struct sip_transport *transp, const struct sa *addr)
++{
++	struct udp_peer *peer = udp_peer_find(transp, addr);
++
++	if (!peer) {
++
++		if (list_count(&transp->udpkal) >= UDP_KEEPALIVE_PEERS) {
++
++			struct udp_peer *first = NULL;
++			struct le *le;
++
++			for (le = list_head(&transp->udpkal); le;
++			     le = le->next) {
++
++				struct udp_peer *p = le->data;
++
++				if (!first || p->until < first->until)
++					first = p;
++			}
++
++			mem_deref(first);
++		}
++
++		peer = mem_zalloc(sizeof(*peer), udp_peer_destructor);
++		if (!peer)
++			return;
++
++		peer->addr = *addr;
++		list_append(&transp->udpkal, &peer->le, peer);
++	}
++
++	peer->until = tmr_jiffies() + UDP_KEEPALIVE_TTL * 1000ULL;
++
++	if (!tmr_isrunning(&transp->tmr_udpka))
++		tmr_start(&transp->tmr_udpka, UDP_KEEPALIVE_INTVAL * 1000,
++			  udp_keepalive_handler, transp);
+ }
+ 
+ 
+@@ -116,6 +242,9 @@
+ 
+ 	if (transp->tp == SIP_TRANSP_UDP)
+ 		udp_handler_set(transp->sock, NULL, NULL);
++
++	tmr_cancel(&transp->tmr_udpka);
++	list_flush(&transp->udpkal);
+ 
+ 	list_unlink(&transp->le);
+ 	hash_flush(transp->ht_ccert);
+@@ -1600,6 +1729,7 @@
+ 	const struct sip_transport *transp;
+ 	struct sip_conn *conn;
+ 	bool secure = false;
++	bool request;
+ 	struct sa dsttmp;
+ 	struct sa laddr;
+ 	int err;
+@@ -1631,8 +1761,26 @@
+ 		}
+ 
+ 		trace_send(sip, tp, sock, &dsttmp, mb);
++
++		/* a response starts with the version, a request does not */
++		request = mbuf_get_left(mb) < 8 ||
++			0 != memcmp(mbuf_buf(mb), "SIP/2.0 ", 8);
+ 
+ 		err = udp_send(sock, &dsttmp, mb);
++		if (!err && request) {
++			struct le *le;
++
++			for (le = sip->transpl.head; le; le = le->next) {
++
++				struct sip_transport *t = le->data;
++
++				if (t->tp == SIP_TRANSP_UDP &&
++				    t->sock == sock) {
++					udp_peer_keep(t, &dsttmp);
++					break;
++				}
++			}
++		}
+ 		break;
+ 
+ 	case SIP_TRANSP_TLS:
+@@ -2143,3 +2291,39 @@
+ 
+ 	return 0;
+ }
++
++
++/**
++ * Keep the UDP path to an address open for another keepalive period
++ *
++ * The keepalive to an address stops some time after the last SIP request
++ * sent to it. A dialog over UDP that stays quiet for longer than that,
++ * such as a long call, calls this while it lives. It also starts the
++ * keepalive for a dialog in which this side has sent no request yet, as
++ * in a call it received.
++ *
++ * @param sip   SIP stack instance
++ * @param addr  Address of the peer of a dialog over UDP
++ */
++void sip_keepalive_udp_refresh(struct sip *sip, const struct sa *addr)
++{
++	const struct sip_transport *transp;
++	struct le *le;
++
++	if (!sip || !addr)
++		return;
++
++	for (le = sip->transpl.head; le; le = le->next) {
++
++		struct sip_transport *t = le->data;
++
++		if (t->tp == SIP_TRANSP_UDP && udp_peer_find(t, addr)) {
++			udp_peer_keep(t, addr);
++			return;
++		}
++	}
++
++	transp = transp_find(sip, SIP_TRANSP_UDP, sa_af(addr), addr);
++	if (transp)
++		udp_peer_keep((struct sip_transport *)transp, addr);
++}

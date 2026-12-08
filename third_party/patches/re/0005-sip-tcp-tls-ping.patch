@@ -1,0 +1,119 @@
+sip: a double CRLF on every TCP and TLS connection, asking for no answer
+
+A connection that receives nothing for 900 seconds is closed. Between the
+ACK and the BYE of a call nothing travels on the call's connection, so a
+call longer than that loses it, and with it the far end's BYE: the far
+end cannot open a connection to a client behind a NAT. A NAT, or a far
+end that drops quiet connections, closes it sooner.
+
+Every connection is now sent a double CRLF every 20 seconds once it is
+established. Sending it restarts the idle timer. It asks for no answer:
+the keepalive of RFC 5626 closes a connection whose peer does not reply
+within 10 seconds, which a peer that ignores keepalives would trip. On a
+connection where that keepalive runs, this one stays silent.
+
+Origin: written for baresip-python; offered upstream separately.
+libre is BSD-3-Clause; this patch is offered under the same terms.
+
+--- a/src/sip/transp.c	2026-12-08 14:36:13
++++ b/src/sip/transp.c	2026-12-08 16:29:57
+@@ -37,6 +37,7 @@
+ 	TCP_IDLE_TIMEOUT      = 900,
+ 	TCP_KEEPALIVE_TIMEOUT = 10,
+ 	TCP_KEEPALIVE_INTVAL  = 120,
++	TCP_PING_INTVAL       = 20,
+ 	UDP_KEEPALIVE_INTVAL  = 15,
+ 	UDP_KEEPALIVE_TTL     = 3900,
+ 	UDP_KEEPALIVE_PEERS   = 32,
+@@ -79,6 +80,7 @@
+ 	struct list kal;
+ 	struct tmr tmr;
+ 	struct tmr tmr_ka;
++	struct tmr tmr_ping;
+ 	struct sa laddr;
+ 	struct sa paddr;
+ 	struct tls_conn *sc;
+@@ -261,6 +263,7 @@
+ 	struct sip_conn *conn = arg;
+ 
+ 	tmr_cancel(&conn->tmr_ka);
++	tmr_cancel(&conn->tmr_ping);
+ 	tmr_cancel(&conn->tmr);
+ 	list_flush(&conn->kal);
+ 	list_flush(&conn->ql);
+@@ -416,6 +419,7 @@
+ 	conn->sc = mem_deref(conn->sc);
+ 	conn->tc = mem_deref(conn->tc);
+ 	tmr_cancel(&conn->tmr_ka);
++	tmr_cancel(&conn->tmr_ping);
+ 	tmr_cancel(&conn->tmr);
+ 	hash_unlink(&conn->he);
+ 
+@@ -445,6 +449,40 @@
+ 
+ 	conn_close(conn, ETIMEDOUT);
+ 	mem_deref(conn);
++}
++
++
++/*
++ * A double CRLF on every connection, every TCP_PING_INTVAL seconds.
++ *
++ * It asks for no answer, unlike the keepalive of RFC 5626 below, which
++ * closes a connection whose peer does not reply. Sending it counts as
++ * activity for the idle timer, which otherwise closes a connection that
++ * received nothing for TCP_IDLE_TIMEOUT seconds: a quiet call's
++ * connection, on which the far end's BYE would have arrived. It also
++ * gives a NAT or a far end that drops quiet connections traffic to see.
++ */
++static void conn_ping_handler(void *arg)
++{
++	struct sip_conn *conn = arg;
++	struct mbuf mb;
++
++	/* the RFC 5626 keepalive is running: it sends its own, and owns
++	   the timer while it waits for the reply */
++	if (conn->tc && conn->established && !tmr_isrunning(&conn->tmr_ka)) {
++
++		mb.buf  = crlfcrlf;
++		mb.size = sizeof(crlfcrlf);
++		mb.pos  = 0;
++		mb.end  = 4;
++
++		if (!tcp_send(conn->tc, &mb))
++			tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000,
++				  conn_tmr_handler, conn);
++	}
++
++	tmr_start(&conn->tmr_ping, TCP_PING_INTVAL * 1000,
++		  conn_ping_handler, conn);
+ }
+ 
+ 
+@@ -1034,6 +1072,8 @@
+ #endif
+ 
+ 	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);
++	tmr_start(&conn->tmr_ping, TCP_PING_INTVAL * 1000,
++		  conn_ping_handler, conn);
+ 
+  enqueue:
+ 	qent = mem_zalloc(sizeof(*qent), qent_destructor);
+@@ -1129,6 +1169,8 @@
+ 		return;
+ 
+ 	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);
++	tmr_start(&conn->tmr_ping, TCP_PING_INTVAL * 1000,
++		  conn_ping_handler, conn);
+ 
+ 	start = mb->pos;
+ 
+@@ -1281,6 +1323,8 @@
+ 	}
+ 
+ 	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);
++	tmr_start(&conn->tmr_ping, TCP_PING_INTVAL * 1000,
++		  conn_ping_handler, conn);
+ 
+  enqueue:
+ 	qent = mem_zalloc(sizeof(*qent), qent_destructor);

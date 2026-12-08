@@ -12,8 +12,11 @@ the SIP messages the stack logs as received.
 """
 
 import asyncio
+import errno
 import itertools
 import logging
+import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,11 +28,14 @@ from baresip import (
     CallDeclined,
     CallFailed,
     CallState,
+    CloseCause,
     Config,
     Event,
     Runtime,
+    StaleHandleError,
     UserAgent,
 )
+from baresip.call import Call
 
 lib = native.lib
 
@@ -250,6 +256,58 @@ async def test_hangup_without_headers_sends_a_bare_bye(pair):
     assert "X-" not in bye and "Reason:" not in bye
 
 
+async def test_headers_set_ahead_ride_a_hangup_that_names_none(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await received.hangup()
+
+    await until_closed(placed)
+    assert "\r\nX-Queue: sales\r\n" in await trace.first("BYE ")
+
+
+async def test_headers_set_ahead_ride_the_answer_to_the_far_ends_bye(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await placed.hangup()
+
+    await until_closed(received)
+    await asyncio.sleep(0.2)
+    answers = [m for m in trace.messages if m.startswith("SIP/2.0 200") and " BYE\r\n" in m]
+    assert answers and "\r\nX-Queue: sales\r\n" in answers[0]
+
+
+async def test_headers_set_ahead_can_be_cleared(pair):
+    ring, trace = pair
+    placed, received = await connect(ring)
+
+    await received.set_hangup_headers({"X-Queue": "sales"})
+    await received.set_hangup_headers(None)
+    await received.hangup()
+
+    await until_closed(placed)
+    bye = await trace.first("BYE ")
+    assert bye and "X-Queue" not in bye
+
+
+async def test_headers_set_ahead_are_checked(pair):
+    ring, _ = pair
+    _, received = await connect(ring)
+
+    with pytest.raises(ValueError):
+        await received.set_hangup_headers({"X-A": "1\n2"})
+    with pytest.raises(ValueError):
+        await received.set_hangup_headers({"X-Long": "x" * 4096})
+
+    await received.hangup()
+    await until_closed(received)
+    with pytest.raises(StaleHandleError):
+        await received.set_hangup_headers({"X-A": "1"})
+
+
 async def test_hangup_headers_ride_the_rejection_of_an_unanswered_call(pair):
     ring, trace = pair
     placed, received = await ring()
@@ -315,3 +373,80 @@ async def test_bad_arguments_are_refused_and_leave_the_call_alone(pair, argument
 
     assert received.state is not CallState.CLOSED
     await placed.hangup()
+
+
+async def test_a_hang_up_names_its_cause_on_both_sides(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    await placed.hangup()
+
+    await until_closed(received)
+    await until_closed(placed)
+    assert placed.close_cause is CloseCause.LOCAL_HANGUP
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+    assert received.close_reason  # the stack's text is kept beside it
+
+
+async def test_a_refused_hang_up_is_not_a_local_hang_up(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    with pytest.raises(ValueError):
+        await received.hangup(headers={"X-A": "1\n2"})
+    with pytest.raises(ValueError):
+        await received.hangup(headers={"X-Long": "x" * 4096})
+    await placed.hangup()
+
+    await until_closed(received)
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+
+
+async def test_a_refusal_names_its_cause_on_both_sides(pair):
+    ring, _ = pair
+    placed, received = await ring()
+
+    await received.reject(status=603)
+
+    await until_closed(placed)
+    await until_closed(received)
+    assert placed.close_cause is CloseCause.REJECTED
+    assert placed.close_reason.startswith("603")
+    assert received.close_cause is CloseCause.LOCAL_HANGUP
+
+
+async def test_a_cancelled_call_is_a_hang_up_by_the_far_end(pair):
+    ring, _ = pair
+    placed, received = await ring()
+
+    await placed.hangup()
+
+    await until_closed(received)
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+
+
+@pytest.mark.parametrize(
+    ("text", "established", "incoming", "cause"),
+    [
+        (os.strerror(errno.ECONNRESET) + " [54]", True, False, CloseCause.REMOTE_HANGUP),
+        (os.strerror(errno.ECONNRESET) + " [104]", False, True, CloseCause.REMOTE_HANGUP),
+        # A request sent inside the call got no answer; the stack closed it.
+        (os.strerror(errno.ETIMEDOUT) + " [60]", True, False, CloseCause.FAILED),
+        (os.strerror(errno.ETIMEDOUT) + " [60]", True, True, CloseCause.FAILED),
+        ("486 Busy Here", False, False, CloseCause.REJECTED),
+        (os.strerror(errno.ETIMEDOUT) + " [60]", False, False, CloseCause.FAILED),
+    ],
+)
+def test_the_cause_of_a_close_this_side_did_not_start(text, established, incoming, cause):
+    call = SimpleNamespace(_ended_locally=False, _incoming=incoming)
+    assert Call._cause_of_close(call, text, established) is cause
+
+
+async def test_a_call_has_no_cause_until_it_closes(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    assert placed.close_cause is None and placed.close_reason is None
+
+    await received.hangup()
+    await until_closed(placed)

@@ -231,6 +231,7 @@ def test_render_bare_override_gets_a_device_too():
         {"net_interface": "eth0\nsip_listen 0.0.0.0:5060"},  # line injection
         {"net_interface": "eth 0"},
         {"rtp_timeout": -1},
+        {"rtp_timeout": 4_294_968},  # wraps the stack's millisecond timer
         {"video_source": ""},
         {"video_source": "a" * 16},
         {"video_source": "v4l2," + "x" * 128},
@@ -304,12 +305,10 @@ def test_instance_id_rejects_non_str():
         Config(instance_id=1234)
 
 
-def test_render_rtp_timeout_golden():
-    assert "\nrtp_timeout 60\n" in Config(rtp_timeout=60).render()
-
-
-def test_render_rtp_timeout_disabled_is_absent():
-    # 0 matches the stack's compiled default, so the key is omitted.
+def test_rtp_timeout_is_not_handed_to_the_stack():
+    # The stack's own setting times every stream of a call, video included.
+    # The shim arms the timeout itself, on each call's audio stream.
+    assert "rtp_timeout" not in Config(rtp_timeout=60).render()
     assert "rtp_timeout" not in Config().render()
 
 
@@ -354,3 +353,19 @@ def test_level_names_match_the_runtime():
     from baresip.runtime import LOG_LEVELS
 
     assert set(LOG_LEVELS) == set(LOG_LEVEL_NAMES)
+
+
+def test_a_bare_opus_or_g722_stands_for_the_bundled_codec():
+    aor = Account(
+        user="alice", domain="example.com", password="x", audio_codecs=("Opus", "g722", "pcmu")
+    ).aor()
+
+    assert "audio_codecs=opus/48000/2,g722/16000/1,pcmu;" in aor
+
+
+def test_a_full_codec_spec_is_passed_as_written():
+    aor = Account(
+        user="alice", domain="example.com", password="x", audio_codecs=("opus/48000/1",)
+    ).aor()
+
+    assert "audio_codecs=opus/48000/1;" in aor
