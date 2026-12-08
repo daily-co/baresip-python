@@ -11,10 +11,11 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
 No call, account or configuration code has to change. What behaves differently
 on the wire:
 
-1. **Keepalive packets are sent.** Every address a SIP message goes to over
-   UDP is sent a double CRLF every 15 seconds, and every established TCP or TLS
-   connection one every 20 seconds. They ask for no answer and a SIP element
-   ignores them. There is no setting to turn them off.
+1. **Keepalive packets are sent.** Every address a SIP request goes to over
+   UDP, and the far end of every live call over UDP, is sent a double CRLF
+   every 15 seconds; every established TCP or TLS connection is sent one every
+   20 seconds. They ask for no answer and a SIP element ignores them. There is
+   no setting to turn them off.
 2. **`rtp_timeout` times audio only, and survives a hold.** A value that was
    left at 0 because a long hold or a video stream without a picture closed
    calls can now be set. `Config.rtp_timeout` is still 0 by default.
@@ -64,13 +65,17 @@ What this release does not do is listed under "Known issues" below.
   mapping after 30 to 120 seconds without traffic, so the BYE was lost and
   the call stayed open on this side; a call to a registered account could be
   missed between two refreshes. The path is now kept open (see "Upgrading").
-  The keepalive to an address runs while a call to it lives, and for 65
-  minutes after the last SIP message sent to it.
+  The keepalive to an address runs while a call with it lives, and for 65
+  minutes after the last SIP request sent to it. Answering a request does
+  not start one, and at most 32 addresses are kept alive per socket: a new
+  one takes the place of the one whose keepalive ends first.
 - A call's TCP or TLS connection is no longer closed for being quiet. The
   stack closed a connection that received nothing for 15 minutes, so a longer
   call lost the far end's BYE. Shown against Daily's SIP servers: a hang-up
   17 minutes into a quiet TLS call was lost without the ping and arrived
-  with it.
+  with it. This holds for every TCP or TLS connection, not only a call's:
+  this side no longer closes one for being quiet, and leaves that to the far
+  end.
 - A bare `"opus"` or `"g722"` in `Account.audio_codecs` is accepted. It was
   read as 8 kHz mono, matched nothing, and logged
   `audio codec not found: opus/8000/1`.

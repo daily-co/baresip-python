@@ -15,8 +15,8 @@ connection where that keepalive runs, this one stays silent.
 Origin: written for baresip-python; offered upstream separately.
 libre is BSD-3-Clause; this patch is offered under the same terms.
 
---- a/src/sip/transp.c	2026-12-07 19:12:40
-+++ b/src/sip/transp.c	2026-12-07 19:12:40
+--- a/src/sip/transp.c	2026-12-08 14:36:13
++++ b/src/sip/transp.c	2026-12-08 16:29:57
 @@ -37,6 +37,7 @@
  	TCP_IDLE_TIMEOUT      = 900,
  	TCP_KEEPALIVE_TIMEOUT = 10,
@@ -33,7 +33,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	struct sa laddr;
  	struct sa paddr;
  	struct tls_conn *sc;
-@@ -242,6 +244,7 @@
+@@ -261,6 +263,7 @@
  	struct sip_conn *conn = arg;
  
  	tmr_cancel(&conn->tmr_ka);
@@ -41,7 +41,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	tmr_cancel(&conn->tmr);
  	list_flush(&conn->kal);
  	list_flush(&conn->ql);
-@@ -397,6 +400,7 @@
+@@ -416,6 +419,7 @@
  	conn->sc = mem_deref(conn->sc);
  	conn->tc = mem_deref(conn->tc);
  	tmr_cancel(&conn->tmr_ka);
@@ -49,7 +49,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	tmr_cancel(&conn->tmr);
  	hash_unlink(&conn->he);
  
-@@ -426,6 +430,40 @@
+@@ -445,6 +449,40 @@
  
  	conn_close(conn, ETIMEDOUT);
  	mem_deref(conn);
@@ -90,7 +90,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  }
  
  
-@@ -1015,6 +1053,8 @@
+@@ -1034,6 +1072,8 @@
  #endif
  
  	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);
@@ -99,7 +99,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
   enqueue:
  	qent = mem_zalloc(sizeof(*qent), qent_destructor);
-@@ -1110,6 +1150,8 @@
+@@ -1129,6 +1169,8 @@
  		return;
  
  	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);
@@ -108,7 +108,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
  	start = mb->pos;
  
-@@ -1262,6 +1304,8 @@
+@@ -1281,6 +1323,8 @@
  	}
  
  	tmr_start(&conn->tmr, TCP_IDLE_TIMEOUT * 1000, conn_tmr_handler, conn);

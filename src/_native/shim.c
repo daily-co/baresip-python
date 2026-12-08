@@ -481,6 +481,24 @@ static void rtp_timeout_closing(struct call *call)
                                  slot && slot->close_hdrs ? slot->close_hdrs : "");
 }
 
+/* Keep the UDP path of a live call open (a carried patch on re).
+ *
+ * The stack sends a keepalive to an address for a limited time after the
+ * last request sent there, and to none it only answered. A call can be
+ * quiet for longer, and a call this side received may have sent no request.
+ * So each live call over UDP asks for it: when it arrives, when it is
+ * established, and on a timer while it lives. */
+static void call_path_keep(const struct call *call)
+{
+    struct sa peer;
+
+    if (call_transp(call) != SIP_TRANSP_UDP)
+        return;
+
+    if (!call_msg_src(call, &peer) && sa_isset(&peer, SA_ALL))
+        sip_keepalive_udp_refresh(uag_sip(), &peer);
+}
+
 static void slot_clear(uint32_t idx)
 {
     g_slots[idx].close_hdrs = mem_deref(g_slots[idx].close_hdrs);
@@ -1173,6 +1191,9 @@ static void bp_bevent_h(enum bevent_ev ev, struct bevent *event, void *arg)
 
     if (ev == BEVENT_CALL_CLOSED && call && text && !strcmp(text, BP_TIMEOUT_CLOSE_TEXT))
         rtp_timeout_closing(call);
+
+    if (call && (ev == BEVENT_CALL_INCOMING || ev == BEVENT_CALL_ESTABLISHED))
+        call_path_keep(call);
 
     emit_stack_event(ev, ua, call, msg, text);
 
@@ -2279,14 +2300,12 @@ out:
     return err;
 }
 
-/* The stack keeps the UDP path to a peer open for a limited time after the
- * last SIP message sent there (a carried patch on re). A call can stay quiet
- * for longer, so the path of every live call is extended while it lives. */
-#define BP_UDP_KEEPALIVE_REFRESH_MS 60000
+/* See call_path_keep(): every live call, once a minute. */
+#define BP_PATH_KEEP_MS 60000
 
-static struct tmr g_udp_keepalive;
+static struct tmr g_path_keep;
 
-static void udp_keepalive_refresh(void *arg)
+static void path_keep_tick(void *arg)
 {
     struct le *ule;
 
@@ -2294,14 +2313,10 @@ static void udp_keepalive_refresh(void *arg)
     for (ule = list_head(uag_list()); ule; ule = ule->next) {
         struct le *cle;
 
-        for (cle = list_head(ua_calls(ule->data)); cle; cle = cle->next) {
-            struct sa peer;
-
-            if (!call_msg_src(cle->data, &peer) && sa_isset(&peer, SA_ALL))
-                sip_keepalive_udp_refresh(uag_sip(), &peer);
-        }
+        for (cle = list_head(ua_calls(ule->data)); cle; cle = cle->next)
+            call_path_keep(cle->data);
     }
-    tmr_start(&g_udp_keepalive, BP_UDP_KEEPALIVE_REFRESH_MS, udp_keepalive_refresh, NULL);
+    tmr_start(&g_path_keep, BP_PATH_KEEP_MS, path_keep_tick, NULL);
 }
 
 int bp_loop_run(void)
@@ -2323,12 +2338,12 @@ int bp_loop_run(void)
     g_in_loop = true;
     bp_mtx_unlock(&g_lock);
 
-    tmr_init(&g_udp_keepalive);
-    tmr_start(&g_udp_keepalive, BP_UDP_KEEPALIVE_REFRESH_MS, udp_keepalive_refresh, NULL);
+    tmr_init(&g_path_keep);
+    tmr_start(&g_path_keep, BP_PATH_KEEP_MS, path_keep_tick, NULL);
 
     err = re_main(NULL);
 
-    tmr_cancel(&g_udp_keepalive);
+    tmr_cancel(&g_path_keep);
 
     bp_mtx_lock(&g_lock);
     g_in_loop = false;
