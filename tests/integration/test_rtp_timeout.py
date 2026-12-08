@@ -42,7 +42,7 @@ async def agent():
     with another timeout."""
     runtimes = []
 
-    async def start(rtp_timeout: int = TIMEOUT):
+    async def start(rtp_timeout: int = TIMEOUT, extra_config_text: str = ""):
         runtime = Runtime()
         runtimes.append(runtime)
         await runtime.start(
@@ -52,6 +52,7 @@ async def agent():
                 audio_source="ausine,440",
                 rtp_timeout=rtp_timeout,
                 sip_trace=True,
+                extra_config_text=extra_config_text,
             )
         )
         ua = await UserAgent.create(
@@ -128,6 +129,21 @@ async def test_a_far_end_that_goes_dead_closes_the_call(agent):
     assert took is not None, "the dead call was never closed"
     assert TIMEOUT - 1 <= took <= TIMEOUT + 3
     assert ended.result() == CLOSE_REASON
+    assert call.close_cause is CloseCause.TIMEOUT
+
+
+async def test_the_stacks_own_setting_still_times_a_dead_call(agent):
+    # Given as raw configuration, the stack arms the timeout itself.
+    ua, _ = await agent(rtp_timeout=0, extra_config_text=f"rtp_timeout {TIMEOUT}\n")
+    call = await ua.dial(f"sip:9196@{DOMAIN}")
+    await call.wait_established()
+    ended = closed(call)
+    await asyncio.sleep(2)
+
+    await freeze_switch()
+    took = await seconds_until(ended, TIMEOUT * 3)
+
+    assert took is not None, "the dead call was never closed"
     assert call.close_cause is CloseCause.TIMEOUT
 
 

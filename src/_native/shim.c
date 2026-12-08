@@ -455,7 +455,14 @@ static struct bp_slot *slot_of_call(const struct call *call)
 static void rtp_timeout_arm(struct call *call)
 {
     const struct bp_slot *slot = slot_of_call(call);
-    uint32_t ms = slot && slot->rtp_timeout_own ? slot->rtp_timeout_ms : g_rtp_timeout_ms;
+    bool own = slot && slot->rtp_timeout_own;
+    uint32_t ms = own ? slot->rtp_timeout_ms : g_rtp_timeout_ms;
+
+    /* Nothing set here: leave the audio stream as the stack armed it, which
+     * it does when its own setting is given as raw configuration. Arming
+     * with 0 would cancel that. */
+    if (!own && !ms)
+        return;
 
     stream_enable_rtp_timeout(audio_strm(call_audio(call)), ms);
 }
