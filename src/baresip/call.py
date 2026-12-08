@@ -29,6 +29,7 @@ from typing import ClassVar
 
 from baresip._native import lib
 from baresip.audio import AudioWarning, CallAudio
+from baresip.config import RTP_TIMEOUT_MAX
 from baresip.errors import (
     BaresipError,
     CallFailed,
@@ -799,13 +800,14 @@ class Call:
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
 
     async def _end(self, cmd_id: int, how: str = "", headers: dict | None = None) -> None:
+        args = f"{self._handle}{how}{header_lines(headers)}"
+        # Set before the command runs: the call can close before it returns.
         self._ended_locally = True
-        ev, payload = await self._runtime.cmd(
-            cmd_id, args=f"{self._handle}{how}{header_lines(headers)}"
-        )
+        ev, payload = await self._runtime.cmd(cmd_id, args=args)
         if ev == lib.BP_EV_STALE_HANDLE:
             raise StaleHandleError("call no longer exists")
         if payload is not None and json.loads(payload).get("error") == "headers_too_long":
+            self._ended_locally = False  # refused: the call lives on
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
 
     async def set_rtp_timeout(self, seconds: int) -> None:
@@ -822,11 +824,16 @@ class Call:
             seconds: The timeout; 0 turns detection off for this call.
 
         Raises:
-            ValueError: ``seconds`` is negative or not an integer.
+            ValueError: ``seconds`` is negative, not an integer, or too
+                large for the stack's millisecond timer.
             StaleHandleError: the call is already gone.
         """
-        if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0:
-            raise ValueError(f"seconds must be an int >= 0, got {seconds!r}")
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, int)
+            or not 0 <= seconds <= RTP_TIMEOUT_MAX
+        ):
+            raise ValueError(f"seconds must be an int from 0 to {RTP_TIMEOUT_MAX}, got {seconds!r}")
         ev, _ = await self._runtime.cmd(
             lib.BP_CMD_CALL_SET_RTP_TIMEOUT, args=f"{self._handle} {seconds}"
         )

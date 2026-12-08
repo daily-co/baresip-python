@@ -168,10 +168,19 @@ def test_dial_rejects_unsendable_input():
             "no registration outcome within 5 s",
             "registration failed: no registration outcome within 5 s",
         ),
-        ("registration failed: 100% lost", "registration failed: 100%% lost"),
+        ("registration failed: 100% lost", "registration failed: 100% lost"),
     ],
 )
 def test_a_registration_failure_is_logged_with_its_prefix_once(message, line):
     from baresip.ua import _said_once
 
     assert _said_once("registration failed", Exception(message)) == line
+
+
+def test_a_percent_sign_in_a_failure_is_logged_as_it_is(caplog):
+    from baresip.ua import _said_once, logger
+
+    with caplog.at_level("ERROR", logger=logger.name):
+        logger.error("%s", _said_once("registration failed", Exception("100% lost")))
+
+    assert caplog.messages == ["registration failed: 100% lost"]

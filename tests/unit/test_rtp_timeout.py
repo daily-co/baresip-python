@@ -108,7 +108,7 @@ async def test_a_call_takes_a_timeout_of_its_own(pair):
     assert await stays_open(closed(a_call), closed(b_call), seconds=4)
 
 
-@pytest.mark.parametrize("seconds", [-1, 1.5, True, "3"])
+@pytest.mark.parametrize("seconds", [-1, 1.5, True, "3", 4_294_968])
 async def test_set_rtp_timeout_refuses_a_bad_value(pair, seconds):
     a_call, _ = await pair()
     with pytest.raises(ValueError):

@@ -58,7 +58,7 @@ _TRANSFER_POLICIES = ("manual", "auto", "reject")
 
 def _said_once(what: str, exc: Exception) -> str:
     """A log line that says ``what`` once: some errors already start with it."""
-    text = str(exc).replace("%", "%%")
+    text = str(exc)
     return text if text.startswith(what) else f"{what}: {text}"
 
 
@@ -202,7 +202,7 @@ class UserAgent:
                 raise RegistrationError(f"no registration outcome within {timeout:g} s") from None
         except RegistrationError as exc:
             exc = await self._explain_tls_failure(exc)
-            logger.error(_said_once("registration failed", exc), extra={"ua": self._handle})
+            logger.error("%s", _said_once("registration failed", exc), extra={"ua": self._handle})
             raise exc from None
         finally:
             self._runtime.unsubscribe(listener)
@@ -237,7 +237,7 @@ class UserAgent:
             except TimeoutError:
                 raise RegistrationError(f"no unregistration outcome within {timeout:g} s") from None
         except RegistrationError as exc:
-            logger.error(_said_once("unregistration failed", exc), extra={"ua": self._handle})
+            logger.error("%s", _said_once("unregistration failed", exc), extra={"ua": self._handle})
             raise
         finally:
             self._runtime.unsubscribe(listener)

@@ -110,6 +110,10 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
 # nothing and the codec was dropped with a warning.
 _BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
 
+# The longest no-audio timeout, in seconds: the stack counts it in
+# milliseconds in 32 bits.
+RTP_TIMEOUT_MAX = 0xFFFFFFFF // 1000
+
 
 def _codec_spec(name: str) -> str:
     """The spec the stack takes for a codec name as the application wrote it."""
@@ -450,8 +454,10 @@ class Config:
             raise TypeError(f"extra_config_text must be a str, got {self.extra_config_text!r}")
         if isinstance(self.rtp_timeout, bool) or not isinstance(self.rtp_timeout, int):
             raise TypeError(f"rtp_timeout must be an int, got {self.rtp_timeout!r}")
-        if self.rtp_timeout < 0:
-            raise ValueError(f"rtp_timeout must be >= 0, got {self.rtp_timeout}")
+        if not 0 <= self.rtp_timeout <= RTP_TIMEOUT_MAX:
+            raise ValueError(
+                f"rtp_timeout must be from 0 to {RTP_TIMEOUT_MAX}, got {self.rtp_timeout}"
+            )
         if (
             len(self.video_size) != 2
             or not all(isinstance(v, int) and v > 0 for v in self.video_size)

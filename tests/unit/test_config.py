@@ -231,6 +231,7 @@ def test_render_bare_override_gets_a_device_too():
         {"net_interface": "eth0\nsip_listen 0.0.0.0:5060"},  # line injection
         {"net_interface": "eth 0"},
         {"rtp_timeout": -1},
+        {"rtp_timeout": 4_294_968},  # wraps the stack's millisecond timer
         {"video_source": ""},
         {"video_source": "a" * 16},
         {"video_source": "v4l2," + "x" * 128},

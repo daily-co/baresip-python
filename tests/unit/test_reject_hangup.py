@@ -384,6 +384,20 @@ async def test_a_hang_up_names_its_cause_on_both_sides(pair):
     assert received.close_reason  # the stack's text is kept beside it
 
 
+async def test_a_refused_hang_up_is_not_a_local_hang_up(pair):
+    ring, _ = pair
+    placed, received = await connect(ring)
+
+    with pytest.raises(ValueError):
+        await received.hangup(headers={"X-A": "1\n2"})
+    with pytest.raises(ValueError):
+        await received.hangup(headers={"X-Long": "x" * 4096})
+    await placed.hangup()
+
+    await until_closed(received)
+    assert received.close_cause is CloseCause.REMOTE_HANGUP
+
+
 async def test_a_refusal_names_its_cause_on_both_sides(pair):
     ring, _ = pair
     placed, received = await ring()
