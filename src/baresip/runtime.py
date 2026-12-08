@@ -114,6 +114,7 @@ class Runtime:
     _class_lock = threading.Lock()
     _active = None  # the live instance, if any (one per process at a time)
     _process_poisoned = False  # a runtime died here; no restarts in-process
+    _rtp_timeout_sent = 0  # the no-audio timeout the shim has; 0 is its own default
 
     def __init__(
         self,
@@ -286,9 +287,12 @@ class Runtime:
                     raise BaresipError(f"instance_id rejected by the stack: {instance_id!r}")
             if expose_headers:
                 await self.cmd(lib.BP_CMD_SET_EXPOSE_HEADERS, args=",".join(expose_headers))
-            # Always sent: the shim keeps the value across a restart of the
-            # runtime in one process, and 0 has to turn it off again.
-            await self.cmd(lib.BP_CMD_SET_RTP_TIMEOUT, args=str(rtp_timeout))
+            # The shim keeps the value across a restart of the runtime in
+            # one process, so it is sent only when it differs from the one
+            # the shim has; 0 after another value turns it off again.
+            if rtp_timeout != Runtime._rtp_timeout_sent:
+                await self.cmd(lib.BP_CMD_SET_RTP_TIMEOUT, args=str(rtp_timeout))
+                Runtime._rtp_timeout_sent = rtp_timeout
             if sip_trace:
                 await self.set_sip_trace(True)
             self._watchdog_task = self._loop.create_task(self._watchdog())

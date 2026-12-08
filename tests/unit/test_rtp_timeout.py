@@ -122,3 +122,24 @@ async def test_set_rtp_timeout_on_a_closed_call(pair):
     await asyncio.wait_for(ended, 5)
     with pytest.raises(StaleHandleError):
         await a_call.set_rtp_timeout(5)
+
+
+async def test_the_timeout_is_sent_only_when_it_changes(monkeypatch):
+    # The native layer keeps the value from one runtime to the next.
+    from baresip._native import lib
+
+    sent: list[str] = []
+    real = Runtime.cmd
+
+    async def spy(self, cmd_id, *, args=None, timeout=None):
+        if cmd_id == lib.BP_CMD_SET_RTP_TIMEOUT:
+            sent.append(args)
+        return await real(self, cmd_id, args=args, timeout=timeout)
+
+    monkeypatch.setattr(Runtime, "cmd", spy)
+    for rtp_timeout in (7, 7, 0, 0):
+        runtime = Runtime()
+        await runtime.start(Config(net_interface="127.0.0.1", rtp_timeout=rtp_timeout))
+        await runtime.close()
+
+    assert sent == ["7", "0"]
