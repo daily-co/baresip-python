@@ -29,6 +29,8 @@ What this release does not do is listed under "Known issues" below.
 
 - `Call.close_cause` names why a call ended, as a `CloseCause`: `remote_hangup`,
   `local_hangup`, `rejected`, `failed`, `timeout` or `transferred`.
+  `remote_hangup` means the far end sent a BYE or a CANCEL; a call the stack
+  closed on an error is `failed`.
   `Call.close_reason` is the stack's own text. Both are on the call's closing
   log record. The stack's text is easy to misread: a far end's ordinary
   hang-up reads `Connection reset by peer [54]`.
@@ -86,7 +88,8 @@ What this release does not do is listed under "Known issues" below.
   address.
 - `Config.rtp_timeout` is still 0 by default, so a call whose far end
   vanishes stays open until the application ends it.
-- A SIP INFO request that gets no answer ends the call it was sent in.
+- A SIP INFO request that gets no answer ends the call it was sent in; the
+  call's `close_cause` is `failed`.
 - The no-audio timeout was not tested against an `RTP/AVPF` offer, and the
   ping was tested at the stack's real 15-minute limit only against Daily's
   servers, not on the bench.

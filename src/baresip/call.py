@@ -18,6 +18,7 @@ end doing the same is normal telephony, not an error to prevent.
 
 import asyncio
 import enum
+import errno
 import json
 import logging
 import os
@@ -252,6 +253,8 @@ _TRANSFER_SUCCESS = "Call transfered"
 _TIMEOUT_CLOSE = "rtp stream error"
 # A far end's refusal closes the call with "<status> <reason>".
 _REFUSAL = re.compile(r"[3-6]\d\d\b")
+# Its text for a BYE or a CANCEL from the far end starts with this error.
+_REMOTE_END = os.strerror(errno.ECONNRESET)
 
 
 @dataclass(frozen=True)
@@ -368,7 +371,9 @@ class CloseCause(enum.Enum):
     REJECTED = "rejected"
     """The far end refused a call this side placed; the status is in the text."""
     FAILED = "failed"
-    """A call this side placed never connected, for another reason."""
+    """The call ended on an error: a call this side placed never connected
+    (and was not refused), or the stack closed a call that neither side
+    hung up, as when a request sent inside it gets no answer."""
     TIMEOUT = "timeout"
     """No audio arrived for ``rtp_timeout`` seconds."""
     TRANSFERRED = "transferred"
@@ -526,7 +531,7 @@ class Call:
         if self._ended_locally:
             return CloseCause.LOCAL_HANGUP
         if was_established or self._incoming:
-            return CloseCause.REMOTE_HANGUP
+            return CloseCause.REMOTE_HANGUP if text.startswith(_REMOTE_END) else CloseCause.FAILED
         return CloseCause.REJECTED if _REFUSAL.match(text) else CloseCause.FAILED
 
     @property

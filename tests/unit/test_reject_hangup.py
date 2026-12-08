@@ -12,8 +12,11 @@ the SIP messages the stack logs as received.
 """
 
 import asyncio
+import errno
 import itertools
 import logging
+import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,6 +35,7 @@ from baresip import (
     StaleHandleError,
     UserAgent,
 )
+from baresip.call import Call
 
 lib = native.lib
 
@@ -419,6 +423,23 @@ async def test_a_cancelled_call_is_a_hang_up_by_the_far_end(pair):
 
     await until_closed(received)
     assert received.close_cause is CloseCause.REMOTE_HANGUP
+
+
+@pytest.mark.parametrize(
+    ("text", "established", "incoming", "cause"),
+    [
+        (os.strerror(errno.ECONNRESET) + " [54]", True, False, CloseCause.REMOTE_HANGUP),
+        (os.strerror(errno.ECONNRESET) + " [104]", False, True, CloseCause.REMOTE_HANGUP),
+        # A request sent inside the call got no answer; the stack closed it.
+        (os.strerror(errno.ETIMEDOUT) + " [60]", True, False, CloseCause.FAILED),
+        (os.strerror(errno.ETIMEDOUT) + " [60]", True, True, CloseCause.FAILED),
+        ("486 Busy Here", False, False, CloseCause.REJECTED),
+        (os.strerror(errno.ETIMEDOUT) + " [60]", False, False, CloseCause.FAILED),
+    ],
+)
+def test_the_cause_of_a_close_this_side_did_not_start(text, established, incoming, cause):
+    call = SimpleNamespace(_ended_locally=False, _incoming=incoming)
+    assert Call._cause_of_close(call, text, established) is cause
 
 
 async def test_a_call_has_no_cause_until_it_closes(pair):
