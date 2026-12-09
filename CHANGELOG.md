@@ -4,6 +4,20 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [0.8.0] - unreleased
+
+### Added
+
+- Uncompressed audio, L16 (RFC 3551), at 8, 16, 32, 44.1 and 48 kHz, mono or
+  stereo. An account offers it only when `audio_codecs` names it with its
+  rate and channels, such as `"L16/48000/1"`; a bare `"L16"` is refused.
+
+### Changed
+
+- An empty `Account.audio_codecs` offers PCMU, PCMA, G.722 and Opus, in that
+  order. It used to mean every codec the build has, which was the same four;
+  spelled out, a codec added to the build is never offered unasked.
+
 ## [0.7.1] - 2026-12-08
 
 ### Upgrading from 0.7.0

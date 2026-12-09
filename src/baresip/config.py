@@ -110,6 +110,10 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
 # nothing and the codec was dropped with a warning.
 _BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
 
+# What an empty ``audio_codecs`` offers, in this order. Spelled out, so a
+# codec added to the build is never offered unless an account names it.
+_DEFAULT_OFFER = ("pcmu", "pcma", "g722", "opus")
+
 # The longest no-audio timeout, in seconds: the stack counts it in
 # milliseconds in 32 bits.
 RTP_TIMEOUT_MAX = 0xFFFFFFFF // 1000
@@ -141,12 +145,15 @@ class Account:
             ``register()`` refuses instead of pretending.
         transport: SIP transport toward the domain.
         audio_codecs: Codec preference order, by stack codec name. An empty
-            tuple offers every loaded codec. A name is either bare
-            (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
+            tuple offers PCMU, PCMA, G.722 and Opus, in that order. A name
+            is either bare (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
             ``name/srate/channels`` spec (``"opus/48000/2"``). A bare
             ``"opus"`` or ``"g722"`` stands for the rate and channels the
             bundled codec has; any other bare name implies 8 kHz mono. A
             spec that matches nothing is skipped with a native warning.
+            Uncompressed audio (L16, RFC 3551) is offered only when named
+            here, with its rate and channels: ``"L16/48000/1"``. The rates
+            are 8000, 16000, 32000, 44100 and 48000, mono or stereo.
         dtmf_mode: How DTMF is sent: RTP telephone-events ("rtpevent"),
             SIP INFO ("info"), or per-call automatic selection ("auto").
         media_encryption: Whether call audio and video are encrypted.
@@ -222,6 +229,10 @@ class Account:
             if not codec:
                 raise ValueError("audio_codecs must not contain an empty name")
             _reject_chars("audio_codecs", codec, ',;"')
+            if codec.lower() == "l16":
+                raise ValueError(
+                    'audio_codecs: "L16" needs its rate and channels, such as "L16/48000/1"'
+                )
         if self.dtmf_mode not in _DTMF_MODES:
             raise ValueError(f"dtmf_mode must be one of {_DTMF_MODES}, got {self.dtmf_mode!r}")
         if self.media_encryption not in _MEDIA_ENCRYPTIONS:
@@ -252,8 +263,8 @@ class Account:
             params.append(f"auth_user={self.auth_user}")
         params.append(f"regint={self.reg_interval}")
         params.append("answermode=manual")
-        if self.audio_codecs:
-            params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in self.audio_codecs))
+        codecs = self.audio_codecs or _DEFAULT_OFFER
+        params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in codecs))
         params.append(f"dtmfmode={self.dtmf_mode}")
         if self.registrar is not None:
             uri = self.registrar

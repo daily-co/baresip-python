@@ -54,6 +54,7 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "g711",
     "libg722",
     "opus",
+    "l16",
     "vp8",
     "srtp",
     "dtls_srtp",
