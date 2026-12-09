@@ -95,3 +95,80 @@ async def test_a_caller_hears_the_echo_through_a_bridge(caller_codec):
     finally:
         await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
         await runtime.close()
+
+
+SOAK_SECONDS = int(os.environ.get("BRIDGE_SOAK_SECONDS", "600"))
+
+
+@pytest.mark.soak
+async def test_a_long_bridge_through_the_switch_keeps_carrying_audio():
+    """Ten minutes by default; ``BRIDGE_SOAK_SECONDS`` sets another length.
+
+    pytest -m "bench and soak" tests/integration/test_bridge.py
+    """
+    runtime = Runtime()
+    await runtime.start(Config(net_interface="127.0.0.1", max_concurrent_calls=None))
+    try:
+        # The switch's echo service answers in the caller's codec, so the bot
+        # offers it PCMU alone, and takes G.722 from the caller on a second
+        # agent of the same account: the bridge converts for the whole run.
+        bot = await UserAgent.create(
+            runtime,
+            Account(user="1003", password="bench1234", domain=DOMAIN, audio_codecs=("pcmu",)),
+        )
+        bot_in = await UserAgent.create(
+            runtime,
+            Account(
+                user="1003",
+                password="bench1234",
+                domain=DOMAIN,
+                audio_codecs=("g722/16000/1",),
+            ),
+        )
+        caller = await UserAgent.create(
+            runtime,
+            Account(
+                user="1004",
+                password="bench1234",
+                domain=DOMAIN,
+                audio_codecs=("g722/16000/1",),
+            ),
+        )
+        await bot_in.register()
+        await caller.register()
+        at_bot: asyncio.Queue = asyncio.Queue()
+        bot_in.on_incoming(at_bot.put_nowait)
+
+        caller_call = await caller.dial(f"sip:1003@{DOMAIN}")
+        first = await asyncio.wait_for(at_bot.get(), 10)
+        await first.answer()
+        await caller_call.wait_established()
+        await first.wait_established()
+        second = await bot.dial(f"sip:9196@{DOMAIN}")
+        await second.wait_established()
+        await asyncio.sleep(1.0)
+        assert first.audio.info().rx_sample_rate != second.audio.info().tx_sample_rate
+        await first.bridge(second)
+
+        shares = []
+        end = asyncio.get_running_loop().time() + SOAK_SECONDS
+        while asyncio.get_running_loop().time() < end:
+            _, share = await heard(caller_call, caller_call, 440, seconds=10.0)
+            shares.append(share)
+            assert first.bridged_with is second, "the bridge ended during the run"
+
+        dropped = [c.audio.stats().bridge_dropped_frames for c in (first, second)]
+        carried = [c.audio.stats().bridge_frames for c in (first, second)]
+        # A stretch may be marred by a lost packet; nearly all must be clean.
+        clean = sum(1 for share in shares if share > 0.8)
+        assert clean >= len(shares) * 0.95, f"{len(shares) - clean} of {len(shares)} stretches"
+        assert min(carried) > SOAK_SECONDS * 50 * 0.95
+        # The switch's audio clock and this machine's differ: its echo
+        # returns about 0.2% less audio than was sent (measured: 239.52 s in
+        # 239.98 s). The two sides of the bridge therefore slip by a frame
+        # every ten seconds or so, on this bench; one hour dropped 276
+        # frames of 180,000 one way and 6 the other.
+        assert max(dropped) <= max(carried) * 0.005, f"dropped {dropped} of {carried}"
+    finally:
+        await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
+        await runtime.close()
