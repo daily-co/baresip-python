@@ -1512,6 +1512,7 @@ static void cmd_handler(int id, void *data, void *arg)
             end++;
         char *uri = end;
         char *line = strchr(uri, '\n');
+        const char *dname = NULL;
         struct list hdrs;
 
         list_init(&hdrs);
@@ -1523,6 +1524,12 @@ static void cmd_handler(int id, void *data, void *arg)
 
             if (next)
                 *next++ = '\0';
+            /* "@name <text>": the From display name for this call alone. */
+            if (!strncmp(line, "@name ", 6)) {
+                dname = line + 6;
+                line = next;
+                continue;
+            }
             colon = strstr(line, ": ");
             if (colon) {
                 *colon = '\0';
@@ -1573,8 +1580,26 @@ static void cmd_handler(int id, void *data, void *arg)
         struct call *call = NULL;
         int saved_af;
         bool af_set = dial_af_set(ua, sa_isset(&dst, SA_ADDR), &saved_af);
+        /* The stack takes a call's display name from its account when it
+         * creates the call, and copies it. So a name for this call alone is
+         * set on the account for the length of the connect, on this thread,
+         * and nothing else sees it. */
+        char *account_name = NULL;
+        bool named = false;
+
+        if (dname) {
+            const char *current = account_display_name(ua_account(ua));
+
+            if (!current || !str_dup(&account_name, current))
+                named = !account_set_display_name(ua_account(ua), dname);
+        }
+
         int cerr = ua_connect_dir(ua, &call, NULL, uri, video ? VIDMODE_ON : VIDMODE_OFF,
                                   SDP_SENDRECV, vdir);
+
+        if (named)
+            (void)account_set_display_name(ua_account(ua), account_name);
+        mem_deref(account_name);
 
         if (af_set)
             (void)net_set_af(baresip_network(), saved_af);

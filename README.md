@@ -150,6 +150,8 @@ card for the hardware drivers (`coreaudio` on macOS, `alsa` on Linux), nothing a
 ## Custom headers
 
 Outbound INVITEs take custom headers directly: `ua.dial(uri, headers={...})` (example 02).
+The name shown beside the caller's address is `Account(display_name=...)` for every call of an
+account, or `ua.dial(uri, display_name=...)` for one call; the address stays the account's.
 On the receiving side, `Config(expose_headers=[...])` allowlists header names whose values
 then ride along on call events.
 

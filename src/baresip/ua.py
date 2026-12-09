@@ -28,7 +28,7 @@ from baresip.call import (
     _parse_refer_to,
     header_lines,
 )
-from baresip.config import Account
+from baresip.config import Account, checked_display_name
 from baresip.errors import (
     BaresipError,
     DrainingError,
@@ -255,7 +255,12 @@ class UserAgent:
     }
 
     async def dial(
-        self, uri: str, headers: dict | None = None, *, video: bool | str = False
+        self,
+        uri: str,
+        headers: dict | None = None,
+        *,
+        video: bool | str = False,
+        display_name: str | None = None,
     ) -> Call:
         """Start an outbound call.
 
@@ -271,6 +276,11 @@ class UserAgent:
         Args:
             uri: The SIP URI to call (e.g. ``"sip:9196@example.com"``).
             headers: Extra headers for the INVITE, name to value.
+            display_name: The name shown beside the address in the From
+                header of this call, in place of the account's
+                (:attr:`Account.display_name
+                <baresip.config.Account.display_name>`, where the rules
+                for a name are). The address itself stays the account's.
             video: Offer video (VP8); frames flow via ``call.video``.
                 ``True`` offers sendrecv; a string offers a specific
                 direction — ``"inactive"`` negotiates the video stream
@@ -284,7 +294,8 @@ class UserAgent:
             The call, in :attr:`~baresip.call.CallState.OUTGOING` state.
 
         Raises:
-            ValueError: a URI or header that cannot travel in a request.
+            ValueError: a URI, header or display name that cannot travel
+                in a request.
             StaleHandleError: the native agent no longer exists.
             NoLocalAddressError: no local interface can reach the target
                 (loopback targets need ``net_interface`` pinned).
@@ -305,7 +316,11 @@ class UserAgent:
             )
         if self._runtime.draining:
             raise DrainingError("runtime is draining; new calls are refused")
-        args = f"{self._handle} {self._VIDEO_DIRS[video]} {uri}{header_lines(headers)}"
+        # A line no header can be: a header name holds no "@".
+        name_line = (
+            f"\n@name {checked_display_name(display_name)}" if display_name is not None else ""
+        )
+        args = f"{self._handle} {self._VIDEO_DIRS[video]} {uri}{name_line}{header_lines(headers)}"
         # The call's handle comes back in the answer to this command, and
         # the far end can refuse the call before this coroutine runs again:
         # collect what arrives meanwhile, for the Call built below.

@@ -12,6 +12,12 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   stereo. An account offers it only when `audio_codecs` names it with its
   rate and channels, such as `"L16/48000/1"`; a bare `"L16"` is refused.
 
+- A display name for the calls this side places: `Account(display_name=...)`
+  for every call of an account, `UserAgent.dial(uri, display_name=...)` for
+  one. It is the name in the From header; the address stays the account's.
+  A name is at most 70 UTF-16 units and holds no double quote, backslash or
+  control character.
+
 ### Changed
 
 - An empty `Account.audio_codecs` offers PCMU, PCMA, G.722 and Opus, in that
