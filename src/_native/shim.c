@@ -1357,6 +1357,9 @@ static void cmd_handler(int id, void *data, void *arg)
             case EBUSY:
                 error = "{\"error\":\"already_bridged\"}";
                 break;
+            case ENOTSUP:
+                error = "{\"error\":\"no_conversion\"}";
+                break;
             default:
                 error = "{\"error\":\"no_audio\"}";
                 break;

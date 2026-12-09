@@ -47,11 +47,12 @@ ext-tsan:
 
 # The TSan scope is deliberately narrow: the lane watches the
 # thread-boundary architecture (re thread / pacing threads / log drain /
-# Python threads over the rings and the handle table), not the whole
-# suite. Expand it only if it catches something.
+# Python threads over the rings and the handle table, and a bridge's
+# receive threads writing into the other call's transmit ring), not the
+# whole suite. Expand it only if it catches something.
 TSAN_TESTS = tests/unit/test_ring.py tests/unit/test_lifecycle.py \
 	tests/unit/test_shutdown_paths.py tests/unit/test_runtime.py \
-	tests/unit/test_audio.py
+	tests/unit/test_audio.py tests/unit/test_bridge.py
 
 # The ASan runtime must own malloc from CPython's first allocation, so it
 # is preloaded into the python binary itself — never via `uv run`: the

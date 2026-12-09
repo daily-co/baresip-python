@@ -18,8 +18,10 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   the two calls on different codecs, sample rates and encryption if need be,
   and adds 20 to 60 ms of delay. While bridged the application hears nothing
   and `CallAudio.write()` raises `AudioBridged`. A bridge survives a hold and
-  ends by itself when either call closes. `AudioStats` counts the frames
-  carried and dropped. DTMF digits are not carried; forward them with
+  ends by itself when either call closes. Two calls whose sample rates are
+  not a whole multiple of each other (44.1 kHz with 8, 16 or 48 kHz) are
+  refused with `BridgeError`. `AudioStats` counts the frames carried and
+  dropped. DTMF digits are not carried; forward them with
   `on_dtmf` and `send_dtmf`.
 - A display name for the calls this side places: `Account(display_name=...)`
   for every call of an account, `UserAgent.dial(uri, display_name=...)` for

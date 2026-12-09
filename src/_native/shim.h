@@ -176,7 +176,9 @@
  * neither hears nor sends on either call. A bridge survives a hold or a
  * renegotiation and ends by itself when either call closes. Completes with
  * {"error":"..."}: "same_call", "not_established", "no_audio" (a call's
- * audio has not started), or "already_bridged". */
+ * audio has not started), "already_bridged", or
+ * "no_conversion" (the two calls' sample rates are not a whole multiple of
+ * each other). */
 #define BP_CMD_CALL_BRIDGE 28
 
 /* Test-only commands: fixed inputs in, observable events out, so the paths

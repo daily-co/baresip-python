@@ -23,7 +23,7 @@ from pcm_helpers import drain, heard
 
 from baresip import AudioBridged, BridgeError, CallState, Event, StaleHandleError
 
-ALL = ("opus/48000/2", "g722/16000/1", "pcmu", "pcma")
+ALL = ("opus/48000/2", "g722/16000/1", "pcmu", "pcma", "L16/44100/1")
 G722, OPUS = "g722/16000/1", "opus/48000/2"
 
 # A tone that arrived whole, and what counts as nothing.
@@ -41,13 +41,28 @@ class Legs:
 async def legs(local_stack):
     agent, own, _ = local_stack
 
-    async def connect(caller_codec="pcmu", target_codec="pcmu", encrypt_first=False):
+    async def connect(
+        caller_codec="pcmu",
+        target_codec="pcmu",
+        encrypt_first=False,
+        ptimes=None,
+    ):
+        """Set up both calls.
+
+        ``ptimes`` is ``(first, second)``: the frame length of each call in
+        milliseconds. Both ends of a call send frames of the length the
+        side that placed it asks for: the caller for the first call, the
+        bot for the second.
+        """
+        first_ptime, second_ptime = ptimes or (20, 20)
         enc = {"media_encryption": "srtp"} if encrypt_first else {}
-        caller = await agent("c", audio_codecs=(caller_codec,), **enc)
+        caller = await agent(
+            "c", audio_codecs=(caller_codec,), extra_params=(f"ptime={first_ptime}",), **enc
+        )
         bot = await agent("b", audio_codecs=ALL, **enc)
         # The bot's call to the target is never encrypted, so with
         # ``encrypt_first`` the two calls differ.
-        bot_out = await agent("b2", audio_codecs=ALL) if encrypt_first else bot
+        bot_out = await agent("b2", audio_codecs=ALL, extra_params=(f"ptime={second_ptime}",))
         target = await agent("t", audio_codecs=(target_codec,))
         at_bot, at_target = asyncio.Queue(), asyncio.Queue()
         bot.on_incoming(at_bot.put_nowait)
@@ -106,6 +121,52 @@ async def test_one_call_encrypted_and_the_other_not(legs):
     _, share = await heard(calls.caller, calls.target, 440)
     assert share > HEARD
     _, share = await heard(calls.target, calls.caller, 1000)
+    assert share > HEARD
+
+
+@pytest.mark.parametrize("ptimes", [(10, 20), (10, 30), (30, 20), (40, 10), (20, 60)])
+async def test_calls_with_different_packet_lengths(legs, ptimes):
+    # The bot receives frames of one length on a call and sends frames of
+    # another on the other: a frame is never sent part audio, part silence.
+    calls = await legs(ptimes=ptimes)
+    for call in (calls.caller, calls.first):
+        assert call.audio.info().tx_ptime_ms == ptimes[0]
+    for call in (calls.second, calls.target):
+        assert call.audio.info().tx_ptime_ms == ptimes[1]
+    await calls.first.bridge(calls.second)
+    await heard(calls.caller, calls.target, 440, seconds=0.5)  # the rings settle
+    before = [c.audio.stats() for c in (calls.first, calls.second)]
+
+    _, share = await heard(calls.caller, calls.target, 440)
+    assert share > HEARD
+    _, share = await heard(calls.target, calls.caller, 1000)
+    assert share > HEARD
+
+    for call, was in zip((calls.first, calls.second), before, strict=True):
+        now = call.audio.stats()
+        assert now.tx_starved_frames == was.tx_starved_frames
+        assert now.tx_silence_frames - was.tx_silence_frames <= 5
+        assert now.bridge_dropped_frames == 0
+
+
+async def test_calls_whose_rates_cannot_be_converted_are_not_bridged(legs):
+    # 44.1 kHz is no whole multiple of 8 kHz.
+    calls = await legs("L16/44100/1", "pcmu")
+
+    with pytest.raises(BridgeError, match="whole multiple"):
+        await calls.first.bridge(calls.second)
+
+    assert calls.first.bridged_with is None
+    _, share = await heard(calls.caller, calls.first, 440)
+    assert share > HEARD, "the refused bridge took the bot's audio"
+
+
+async def test_two_calls_at_the_same_unusual_rate_are_bridged(legs):
+    calls = await legs("L16/44100/1", "L16/44100/1")
+
+    await calls.first.bridge(calls.second)
+
+    _, share = await heard(calls.caller, calls.target, 440)
     assert share > HEARD
 
 

@@ -996,8 +996,20 @@ void bp_aumem_unregister(void)
     g_auplay = mem_deref(g_auplay);
 }
 
+/* Whether audio at one rate and channel count can be carried to another:
+ * the stack's resampler converts between rates that are a whole multiple
+ * of each other, mono or stereo. */
+static bool bridge_converts(uint32_t irate, uint32_t ich, uint32_t orate, uint32_t och)
+{
+    if (!irate || !orate || !ich || !och || ich > 2 || och > 2)
+        return false;
+    return orate >= irate ? !(orate % irate) : !(irate % orate);
+}
+
 /* Bridge two calls' audio. 0, EINVAL for one call given twice, ENOENT
- * when either has no audio, EBUSY when either is bridged. Any thread. */
+ * when either has no audio, EBUSY when either is bridged, ENOTSUP when
+ * what one receives cannot be converted to what the other sends. Any
+ * thread. */
 int bp_audio_bridge(uint32_t a, uint32_t b)
 {
     struct bp_audio_slot *sa, *sb;
@@ -1010,10 +1022,13 @@ int bp_audio_bridge(uint32_t a, uint32_t b)
     bp_mtx_lock(&g_audio_lock);
     sa = g_audio_open ? slot_find(a) : NULL;
     sb = g_audio_open ? slot_find(b) : NULL;
-    if (!sa || !sb) {
+    if (!sa || !sb || !sa->tx || !sa->rx || !sb->tx || !sb->rx) {
         err = ENOENT;
     } else if (bridge_peer(sa) || bridge_peer(sb)) {
         err = EBUSY;
+    } else if (!bridge_converts(sa->rx_srate, sa->rx_ch, sb->tx_srate, sb->tx_ch) ||
+               !bridge_converts(sb->rx_srate, sb->rx_ch, sa->tx_srate, sa->tx_ch)) {
+        err = ENOTSUP;
     } else {
         sa->br_frames = sa->br_dropped = 0;
         sb->br_frames = sb->br_dropped = 0;

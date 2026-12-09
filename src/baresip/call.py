@@ -846,7 +846,9 @@ class Call:
         Raises:
             ValueError: ``other`` is this call.
             BridgeError: a call is not established or its audio has not
-                started, or either call is bridged already.
+                started, either call is bridged already, or the two calls'
+                sample rates are not a whole multiple of each other (44.1
+                kHz with 8, 16 or 48 kHz).
             StaleHandleError: a call is already gone.
         """
         if other is self:
@@ -863,6 +865,10 @@ class Call:
                     "not_established": "both calls must be established to be bridged",
                     "no_audio": "a call's audio has not started",
                     "already_bridged": "a call is already bridged",
+                    "no_conversion": (
+                        "the two calls' sample rates cannot be converted: "
+                        "one must be a whole multiple of the other"
+                    ),
                     "same_call": "a call cannot be bridged with itself",
                 }.get(error, error)
             )
