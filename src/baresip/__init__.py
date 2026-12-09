@@ -19,9 +19,11 @@ import logging
 
 from baresip.config import Account, Config
 from baresip.errors import (
+    AudioBridged,
     AudioNotActive,
     AudioRestarted,
     BaresipError,
+    BridgeError,
     CallBusy,
     CallDeclined,
     CallFailed,
@@ -81,12 +83,14 @@ def __getattr__(name: str):
 # implementations land.
 __all__: list[str] = [
     "Account",
+    "AudioBridged",
     "AudioInfo",
     "AudioNotActive",
     "AudioRestarted",
     "AudioStats",
     "AudioWarning",
     "BaresipError",
+    "BridgeError",
     "Call",
     "CallAudio",
     "CallBusy",

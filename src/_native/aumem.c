@@ -55,6 +55,20 @@
  * stream instances, and Python's next operation fails with -ESTALE
  * instead of silently continuing against new streams (data in flight at
  * the swap is lost by design).
+ *
+ * Bridge. Two calls can be bridged: the decode filter of each then writes
+ * what it receives into the other call's transmit ring, converted to that
+ * call's rate and channels, and Python neither hears nor sends on either
+ * call. No Python runs in that path. The transmit ring's one producer is
+ * then the other call's receive thread in place of Python; both take the
+ * table lock to write, and Python's writes are refused meanwhile.
+ *
+ *   RTP --> decoder --> decode filter --> peer's ring --> peer's pacing
+ *           (call A)                                      thread --> RTP
+ *
+ * The receiving call's jitter buffer has already put the far end's audio
+ * on the local clock, so the two sides of a bridge tick together and the
+ * ring between them stays one or two frames deep.
  */
 
 #define BP_AUDIO_SLOTS 256
@@ -99,6 +113,13 @@ struct bp_audio_slot {
     uint64_t rx_discarded;      /* bytes the reader-side catch-up skipped */
     bool rx_armed;              /* the app has read: receive warnings earned */
 
+    /* Bridge: the call whose transmit ring takes the audio this call
+     * receives; 0 when not bridged. Written under g_audio_lock; the
+     * transmit thread reads it without. */
+    RE_ATOMIC uint32_t bridge_to;
+    uint64_t br_frames;  /* frames carried to the peer */
+    uint64_t br_dropped; /* frames not carried: peer's ring too deep, no conversion */
+
     /* The health sampler's previous snapshots, for per-window deltas. */
     uint64_t prev_tx_starved;
     uint64_t prev_rx_dropped;
@@ -135,6 +156,18 @@ static struct bp_audio_slot *slot_find(uint32_t call_handle)
             return &g_audio_slots[i];
     }
     return NULL;
+}
+
+/* The slot `slot` is bridged to, or NULL. Forgets a peer whose call is
+ * gone. The caller holds g_audio_lock. */
+static struct bp_audio_slot *bridge_peer(struct bp_audio_slot *slot)
+{
+    uint32_t to = slot ? re_atomic_rlx(&slot->bridge_to) : 0;
+    struct bp_audio_slot *peer = to ? slot_find(to) : NULL;
+
+    if (to && !peer)
+        re_atomic_rlx_set(&slot->bridge_to, 0);
+    return peer;
 }
 
 static struct bp_audio_slot *slot_find_or_create(uint32_t call_handle)
@@ -280,7 +313,14 @@ static int src_thread(void *v)
             bp_mtx_unlock(&g_audio_lock);
         }
 
-        got = bp_ring_read(st->ring, st->sampv, (uint32_t)st->frame_bytes);
+        /* A bridged call is fed in the peer's frame size, which need not
+         * be this call's: wait for a whole frame, so that audio is never
+         * split by a patch of silence. */
+        if (st->slot && re_atomic_rlx(&st->slot->bridge_to) &&
+            bp_ring_size(st->ring) < st->frame_bytes)
+            got = 0;
+        else
+            got = bp_ring_read(st->ring, st->sampv, (uint32_t)st->frame_bytes);
         if (got < st->frame_bytes) {
             struct bp_audio_slot *slot;
 
@@ -395,11 +435,23 @@ out:
 
 /* -- receive: the "aumem" decode filter ------------------------------- */
 
+/* The deepest a bridged peer's transmit ring may get, in milliseconds.
+ * It normally holds a frame or two; past this, frames are dropped, so a
+ * stall on the peer's side cannot turn into lasting delay. */
+#define BP_BRIDGE_MAX_DEPTH_MS 120
+
+/* Room for one converted frame: 120 ms of 48 kHz stereo. */
+#define BP_BRIDGE_BUF_SAMPLES (48000 * 2 * 120 / 1000)
+
 struct aumem_dec_st {
     struct aufilt_dec_st af; /* base class; must be first */
     uint32_t call_handle;
     bp_ring *ring;
     bool bypass;
+    uint32_t srate, ch;
+    struct auresamp rs; /* towards the bridged peer's rate and channels */
+    uint32_t rs_orate, rs_och;
+    int16_t rsbuf[BP_BRIDGE_BUF_SAMPLES];
 };
 
 static void dec_destructor(void *v)
@@ -437,6 +489,9 @@ static int dec_update(struct aufilt_dec_st **stp, void **ctx, const struct aufil
     }
 
     st->call_handle = handle;
+    st->srate = prm->srate;
+    st->ch = prm->ch;
+    auresamp_init(&st->rs);
     st->ring =
         bp_ring_alloc(prm->srate * prm->ch * aufmt_sample_size(prm->fmt) * BP_AUDIO_RING_SECS);
     if (!st->ring) {
@@ -465,12 +520,67 @@ out:
     return 0;
 }
 
+/* Carry one received frame to the bridged peer's transmit ring, in that
+ * call's rate and channels. Returns true when the call is bridged: the
+ * frame is then not Python's. Runs on this call's receive thread. */
+static bool bridge_frame(struct aumem_dec_st *st, const struct auframe *af)
+{
+    struct bp_audio_slot *slot, *peer;
+    const int16_t *out = af->sampv;
+    size_t outc = af->sampc;
+    uint32_t limit;
+
+    call_once(&g_audio_lock_once, audio_lock_init);
+    bp_mtx_lock(&g_audio_lock);
+    slot = slot_find(st->call_handle);
+    peer = bridge_peer(slot);
+    if (!peer) {
+        bp_mtx_unlock(&g_audio_lock);
+        return false;
+    }
+    /* The peer's streams are being replaced (a hold, a renegotiation):
+     * nothing to send into until they are back. */
+    if (!peer->tx || !peer->tx_srate || !peer->tx_ch)
+        goto dropped;
+
+    if (peer->tx_srate != st->srate || peer->tx_ch != st->ch) {
+        if (st->rs_orate != peer->tx_srate || st->rs_och != peer->tx_ch) {
+            if (auresamp_setup(&st->rs, st->srate, st->ch, peer->tx_srate, peer->tx_ch))
+                goto dropped;
+            st->rs_orate = peer->tx_srate;
+            st->rs_och = peer->tx_ch;
+        }
+        outc = RE_ARRAY_SIZE(st->rsbuf);
+        if (auresamp(&st->rs, st->rsbuf, &outc, af->sampv, af->sampc))
+            goto dropped;
+        out = st->rsbuf;
+    }
+
+    limit =
+        peer->tx_srate * peer->tx_ch * (uint32_t)sizeof(int16_t) / 1000 * BP_BRIDGE_MAX_DEPTH_MS;
+    if (bp_ring_size(peer->tx) > limit)
+        goto dropped;
+
+    bp_ring_write(peer->tx, (const uint8_t *)out, (uint32_t)(outc * sizeof(int16_t)));
+    slot->br_frames++;
+    bp_mtx_unlock(&g_audio_lock);
+    return true;
+
+dropped:
+    slot->br_dropped++;
+    bp_mtx_unlock(&g_audio_lock);
+    return true;
+}
+
 static int dec_frame(struct aufilt_dec_st *stf, struct auframe *af)
 {
     struct aumem_dec_st *st = (struct aumem_dec_st *)stf;
 
-    if (!st->bypass && af && af->sampv)
-        bp_ring_write(st->ring, af->sampv, (uint32_t)auframe_size(af));
+    if (st->bypass || !af || !af->sampv)
+        return 0;
+    if (bridge_frame(st, af))
+        return 0;
+    bp_ring_write(st->ring, af->sampv, (uint32_t)auframe_size(af));
     /* A full ring rejects the frame (counted by the ring); the
      * reader-side catch-up in bp_audio_read keeps a live reader
      * current, so full means the reader is entirely absent. */
@@ -644,6 +754,10 @@ int32_t bp_audio_write(uint32_t call_handle, uint32_t epoch, const uint8_t *src,
         bp_mtx_unlock(&g_audio_lock);
         return -ESTALE;
     }
+    if (bridge_peer(slot)) {
+        bp_mtx_unlock(&g_audio_lock);
+        return -EBUSY;
+    }
     if (slot->tx)
         n = (int32_t)bp_ring_write(slot->tx, src, len);
     bp_mtx_unlock(&g_audio_lock);
@@ -664,6 +778,10 @@ int bp_audio_flush_tx(uint32_t call_handle, uint32_t epoch)
     if (slot->epoch != epoch) {
         bp_mtx_unlock(&g_audio_lock);
         return -ESTALE;
+    }
+    if (bridge_peer(slot)) {
+        bp_mtx_unlock(&g_audio_lock);
+        return -EBUSY;
     }
     if (slot->tx)
         re_atomic_rlx_set(&slot->tx_flush_req, true);
@@ -742,6 +860,8 @@ int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out)
     out->tx_starved_frames = slot->tx_starved_frames;
     out->tx_flushed = slot->tx_flushed;
     out->rx_discarded = slot->rx_discarded;
+    out->bridge_frames = slot->br_frames;
+    out->bridge_dropped = slot->br_dropped;
     if (slot->tx) {
         bp_ring_stats_get(slot->tx, &rs);
         out->tx_rejected = rs.dropped;
@@ -876,6 +996,55 @@ void bp_aumem_unregister(void)
     g_auplay = mem_deref(g_auplay);
 }
 
+/* Bridge two calls' audio. 0, EINVAL for one call given twice, ENOENT
+ * when either has no audio, EBUSY when either is bridged. Any thread. */
+int bp_audio_bridge(uint32_t a, uint32_t b)
+{
+    struct bp_audio_slot *sa, *sb;
+    int err = 0;
+
+    if (!a || a == b)
+        return EINVAL;
+
+    call_once(&g_audio_lock_once, audio_lock_init);
+    bp_mtx_lock(&g_audio_lock);
+    sa = g_audio_open ? slot_find(a) : NULL;
+    sb = g_audio_open ? slot_find(b) : NULL;
+    if (!sa || !sb) {
+        err = ENOENT;
+    } else if (bridge_peer(sa) || bridge_peer(sb)) {
+        err = EBUSY;
+    } else {
+        sa->br_frames = sa->br_dropped = 0;
+        sb->br_frames = sb->br_dropped = 0;
+        /* What Python had queued is not the other person's to hear. */
+        re_atomic_rlx_set(&sa->tx_flush_req, true);
+        re_atomic_rlx_set(&sb->tx_flush_req, true);
+        re_atomic_rlx_set(&sa->bridge_to, b);
+        re_atomic_rlx_set(&sb->bridge_to, a);
+    }
+    bp_mtx_unlock(&g_audio_lock);
+    return err;
+}
+
+/* End the bridge `a` is in, on both calls. 0 also when it is in none.
+ * Any thread. */
+int bp_audio_unbridge(uint32_t a)
+{
+    struct bp_audio_slot *sa, *peer;
+
+    call_once(&g_audio_lock_once, audio_lock_init);
+    bp_mtx_lock(&g_audio_lock);
+    sa = slot_find(a);
+    peer = bridge_peer(sa);
+    if (peer)
+        re_atomic_rlx_set(&peer->bridge_to, 0);
+    if (sa)
+        re_atomic_rlx_set(&sa->bridge_to, 0);
+    bp_mtx_unlock(&g_audio_lock);
+    return 0;
+}
+
 void bp_aumem_slot_drop(uint32_t call_handle)
 {
     struct bp_audio_slot *slot;
@@ -886,7 +1055,13 @@ void bp_aumem_slot_drop(uint32_t call_handle)
     call_once(&g_audio_lock_once, audio_lock_init);
     bp_mtx_lock(&g_audio_lock);
     slot = slot_find(call_handle);
-    if (slot)
+    if (slot) {
+        struct bp_audio_slot *peer = bridge_peer(slot);
+
+        /* The other call of a bridge hears and speaks through Python again. */
+        if (peer)
+            re_atomic_rlx_set(&peer->bridge_to, 0);
         memset(slot, 0, sizeof(*slot));
+    }
     bp_mtx_unlock(&g_audio_lock);
 }

@@ -253,6 +253,23 @@ gets an error for an event the application ignores. DTMF sent as INFO is not rep
 here; it arrives through `call.on_dtmf` like any other digit. A body over 8 KiB is refused
 with `488`. Sending INFO is not available yet.
 
+## Bridging two calls
+
+`await call.bridge(other)` connects the audio of two established calls: each far end hears
+the other, across different codecs, sample rates and encryption, and the audio never leaves
+the native layer. The application hears and sends nothing on either call meanwhile.
+`call.unbridge()` ends it, and so does either call closing; the call that remains is the
+application's again. This is how a transfer is done on a far end that takes no transfer
+request: place the second call, bridge, and keep the process alive until one side hangs up.
+
+```python
+second = await ua.dial("sip:agent@example.com", display_name="Jane Doe")
+await second.wait_established()
+await first.bridge(second)
+
+first.on_dtmf(lambda digit: asyncio.ensure_future(second.send_dtmf(digit.digit)))  # digits are not audio
+```
+
 ## Transfers and hold
 
 Hold/resume (`call.hold()`, with the far end's hold state in `call.remote_on_hold`), blind

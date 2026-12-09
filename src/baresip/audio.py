@@ -37,7 +37,7 @@ import errno
 from dataclasses import dataclass
 
 from baresip._native import ffi, lib
-from baresip.errors import AudioNotActive, AudioRestarted
+from baresip.errors import AudioBridged, AudioNotActive, AudioRestarted
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,12 @@ class AudioStats:
             keeps a slow reader live — something is reading, too slowly.
         rx_buffered: Bytes received but not yet read.
         rx_high_water: Deepest receive fill seen so far.
+        bridge_frames: Frames this call carried to the call it is bridged
+            with (:meth:`Call.bridge <baresip.call.Call.bridge>`), since
+            the bridge began.
+        bridge_dropped_frames: Frames the other call could not take: its
+            audio was being renegotiated, or its buffer was more than
+            120 ms deep.
     """
 
     tx_silence_frames: int
@@ -110,6 +116,8 @@ class AudioStats:
     rx_discarded_bytes: int
     rx_buffered: int
     rx_high_water: int
+    bridge_frames: int = 0
+    bridge_dropped_frames: int = 0
 
 
 @dataclass(frozen=True)
@@ -205,6 +213,8 @@ class CallAudio:
             rx_discarded_bytes=st.rx_discarded,
             rx_buffered=st.rx_fill,
             rx_high_water=st.rx_high_water,
+            bridge_frames=st.bridge_frames,
+            bridge_dropped_frames=st.bridge_dropped,
         )
 
     def write(self, pcm) -> int:
@@ -284,6 +294,8 @@ class CallAudio:
         """
         if n >= 0:
             return n
+        if -n == errno.EBUSY:
+            raise AudioBridged("the call's audio is bridged to another call")
         self._bound_epoch = None
         if -n == errno.ESTALE:
             raise AudioRestarted("the call's audio was renegotiated; buffered data was lost")

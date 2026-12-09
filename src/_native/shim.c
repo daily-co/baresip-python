@@ -1328,6 +1328,44 @@ static void cmd_handler(int id, void *data, void *arg)
         break;
     }
 
+    case BP_CMD_CALL_BRIDGE: {
+        char *end = NULL;
+        uint32_t h1 = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        uint32_t h2 = end ? (uint32_t)strtoul(end, NULL, 10) : 0;
+        struct call *c1 = handle_lookup(h1, BP_OBJ_CALL);
+        struct call *c2 = h2 ? handle_lookup(h2, BP_OBJ_CALL) : NULL;
+        const char *error = NULL;
+
+        if (!c1 || (h2 && !c2)) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        if (!h2) {
+            (void)bp_audio_unbridge(h1);
+            bp_emit(BP_EV_DONE, msg->handle, NULL);
+            break;
+        }
+        if (c1 == c2) {
+            error = "{\"error\":\"same_call\"}";
+        } else if (call_state(c1) != CALL_STATE_ESTABLISHED ||
+                   call_state(c2) != CALL_STATE_ESTABLISHED) {
+            error = "{\"error\":\"not_established\"}";
+        } else {
+            switch (bp_audio_bridge(h1, h2)) {
+            case 0:
+                break;
+            case EBUSY:
+                error = "{\"error\":\"already_bridged\"}";
+                break;
+            default:
+                error = "{\"error\":\"no_audio\"}";
+                break;
+            }
+        }
+        bp_emit(BP_EV_DONE, msg->handle, error);
+        break;
+    }
+
     case BP_CMD_CALL_SET_CLOSE_HEADERS: {
         static char hdrs[BP_CLOSE_HEADERS_MAX]; /* re thread only */
         char *end = NULL;

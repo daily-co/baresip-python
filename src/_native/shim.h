@@ -169,6 +169,16 @@
  * {"error":"headers_too_long"} and leaves the earlier headers in place. */
 #define BP_CMD_CALL_SET_CLOSE_HEADERS 27
 
+/* Bridge two calls' audio, or end a bridge. Argument: "<call> <other>" to
+ * bridge two established calls, "<call> 0" to end the bridge <call> is in
+ * (a no-op when it is in none). While bridged, each call's far end hears
+ * the other's, converted between their rates and channels, and Python
+ * neither hears nor sends on either call. A bridge survives a hold or a
+ * renegotiation and ends by itself when either call closes. Completes with
+ * {"error":"..."}: "same_call", "not_established", "no_audio" (a call's
+ * audio has not started), or "already_bridged". */
+#define BP_CMD_CALL_BRIDGE 28
+
 /* Test-only commands: fixed inputs in, observable events out, so the paths
  * under them — the JSON encoder, the handle table, header extraction — are
  * testable without network traffic. Harmless if sent in production. */
@@ -416,7 +426,13 @@ int32_t bp_audio_read(uint32_t call_handle, uint32_t epoch, uint8_t *dst, uint32
  * bp_audio_write could not take — the caller already sees that in the
  * return value; it is repeated here so one snapshot tells the whole
  * story. tx_flushed counts bytes bp_audio_flush_tx requests discarded
- * before they reached the wire. */
+ * before they reached the wire.
+ *
+ * A bridged call counts in bridge_frames the frames it carried to the
+ * other call since the bridge began, and in bridge_dropped those the
+ * other call could not take: its transmit ring was too deep, its streams
+ * were being replaced, or no conversion exists between the two formats.
+ * bp_audio_write and bp_audio_flush_tx return -EBUSY on a bridged call. */
 struct bp_audio_stats {
     uint32_t epoch;
     uint32_t tx_fill, tx_high_water;
@@ -427,6 +443,8 @@ struct bp_audio_stats {
     uint64_t tx_flushed;
     uint64_t rx_dropped;
     uint64_t rx_discarded;
+    uint64_t bridge_frames;  /* frames carried to a bridged call */
+    uint64_t bridge_dropped; /* frames it could not take */
 };
 
 /* Fill `out` and return 0, or ENOENT as bp_audio_probe. Any thread. */
@@ -438,6 +456,10 @@ int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out);
  * discarded bytes are counted in tx_flushed. Returns 0, or -ENOENT /
  * -ESTALE as bp_audio_write. Any thread. */
 int bp_audio_flush_tx(uint32_t call_handle, uint32_t epoch);
+
+/* The audio half of BP_CMD_CALL_BRIDGE; applications use the command. */
+int bp_audio_bridge(uint32_t a, uint32_t b);
+int bp_audio_unbridge(uint32_t a);
 
 /* Programmatic video (the "vidmem" driver).
  *

@@ -33,6 +33,7 @@ from baresip.audio import AudioWarning, CallAudio
 from baresip.config import RTP_TIMEOUT_MAX
 from baresip.errors import (
     BaresipError,
+    BridgeError,
     CallFailed,
     CallTimeout,
     StaleHandleError,
@@ -437,6 +438,7 @@ class Call:
         self._close_reason: str | None = None
         self._close_cause: CloseCause | None = None
         self._ended_locally = False
+        self._bridged_with: Call | None = None
         self._audio: CallAudio | None = None
         self._video: CallVideo | None = None
         self._listeners: list = []
@@ -621,6 +623,10 @@ class Call:
             )
             self._state = CallState.CLOSED
             self._close_reason = event.text
+            # A bridge ends with either of its calls.
+            if self._bridged_with is not None:
+                self._bridged_with._bridged_with = None
+                self._bridged_with = None
             if event.stats:
                 self._final_stats = CallStats._from_payload(event.stats)
                 self._log_final_stats()
@@ -814,6 +820,74 @@ class Call:
         if payload is not None and json.loads(payload).get("error") == "headers_too_long":
             self._ended_locally = False  # refused: the call lives on
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
+
+    async def bridge(self, other: "Call") -> None:
+        """Bridge this call's audio with another call's.
+
+        Each far end then hears the other, whatever codecs, sample rates
+        and encryption the two calls use; the audio is carried inside the
+        native layer. The application neither hears nor sends on either
+        call meanwhile: :meth:`CallAudio.read <baresip.audio.CallAudio.read>`
+        returns nothing, :meth:`CallAudio.write
+        <baresip.audio.CallAudio.write>` raises
+        :class:`~baresip.errors.AudioBridged`, and audio already written
+        and not yet sent is discarded. DTMF digits are not audio and are
+        not carried: forward them with :meth:`on_dtmf` and
+        :meth:`send_dtmf`.
+
+        The bridge survives a hold or a renegotiation on either call; a
+        held call's far end hears silence. It ends with :meth:`unbridge`,
+        or by itself when either call closes; the other call stays up, and
+        its audio is the application's again.
+
+        Args:
+            other: The call to bridge with. Both calls must be established.
+
+        Raises:
+            ValueError: ``other`` is this call.
+            BridgeError: a call is not established or its audio has not
+                started, or either call is bridged already.
+            StaleHandleError: a call is already gone.
+        """
+        if other is self:
+            raise ValueError("a call cannot be bridged with itself")
+        ev, payload = await self._runtime.cmd(
+            lib.BP_CMD_CALL_BRIDGE, args=f"{self._handle} {other._handle}"
+        )
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+        error = json.loads(payload).get("error") if payload is not None else None
+        if error:
+            raise BridgeError(
+                {
+                    "not_established": "both calls must be established to be bridged",
+                    "no_audio": "a call's audio has not started",
+                    "already_bridged": "a call is already bridged",
+                    "same_call": "a call cannot be bridged with itself",
+                }.get(error, error)
+            )
+        self._bridged_with = other
+        other._bridged_with = self
+
+    async def unbridge(self) -> None:
+        """End the bridge this call is in; nothing happens when it is in none.
+
+        Both calls stay up, and their audio is the application's again.
+
+        Raises:
+            StaleHandleError: the call is already gone.
+        """
+        ev, _ = await self._runtime.cmd(lib.BP_CMD_CALL_BRIDGE, args=f"{self._handle} 0")
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+        if self._bridged_with is not None:
+            self._bridged_with._bridged_with = None
+            self._bridged_with = None
+
+    @property
+    def bridged_with(self) -> "Call | None":
+        """The call this one is bridged with (:meth:`bridge`), or None."""
+        return self._bridged_with
 
     async def set_rtp_timeout(self, seconds: int) -> None:
         """Give this call its own no-audio timeout.

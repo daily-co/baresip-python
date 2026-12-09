@@ -12,6 +12,15 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   stereo. An account offers it only when `audio_codecs` names it with its
   rate and channels, such as `"L16/48000/1"`; a bare `"L16"` is refused.
 
+- `Call.bridge(other)` connects the audio of two established calls, so each
+  far end hears the other; `Call.unbridge()` ends it, and `Call.bridged_with`
+  names the other call. The audio is carried inside the native layer, with
+  the two calls on different codecs, sample rates and encryption if need be,
+  and adds 20 to 60 ms of delay. While bridged the application hears nothing
+  and `CallAudio.write()` raises `AudioBridged`. A bridge survives a hold and
+  ends by itself when either call closes. `AudioStats` counts the frames
+  carried and dropped. DTMF digits are not carried; forward them with
+  `on_dtmf` and `send_dtmf`.
 - A display name for the calls this side places: `Account(display_name=...)`
   for every call of an account, `UserAgent.dial(uri, display_name=...)` for
   one. It is the name in the From header; the address stays the account's.

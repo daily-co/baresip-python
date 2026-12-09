@@ -1,0 +1,264 @@
+#
+# Copyright (c) 2026, Daily
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+
+"""Two calls bridged: each far end hears the other, and Python is out of the path.
+
+    caller  --first call-->  bot  --second call-->  target
+
+All three are user agents of one runtime. The bot bridges its two calls;
+the caller and the target are driven from the test to send a tone and to
+measure what arrives.
+"""
+
+import asyncio
+
+import pytest
+
+pytest.importorskip("baresip._native")
+
+from pcm_helpers import drain, heard
+
+from baresip import AudioBridged, BridgeError, CallState, Event, StaleHandleError
+
+ALL = ("opus/48000/2", "g722/16000/1", "pcmu", "pcma")
+G722, OPUS = "g722/16000/1", "opus/48000/2"
+
+# A tone that arrived whole, and what counts as nothing.
+HEARD, SILENT = 0.8, 200
+
+
+class Legs:
+    """The four ends of the two calls."""
+
+    def __init__(self, caller, first, second, target):
+        self.caller, self.first, self.second, self.target = caller, first, second, target
+
+
+@pytest.fixture
+async def legs(local_stack):
+    agent, own, _ = local_stack
+
+    async def connect(caller_codec="pcmu", target_codec="pcmu", encrypt_first=False):
+        enc = {"media_encryption": "srtp"} if encrypt_first else {}
+        caller = await agent("c", audio_codecs=(caller_codec,), **enc)
+        bot = await agent("b", audio_codecs=ALL, **enc)
+        # The bot's call to the target is never encrypted, so with
+        # ``encrypt_first`` the two calls differ.
+        bot_out = await agent("b2", audio_codecs=ALL) if encrypt_first else bot
+        target = await agent("t", audio_codecs=(target_codec,))
+        at_bot, at_target = asyncio.Queue(), asyncio.Queue()
+        bot.on_incoming(at_bot.put_nowait)
+        target.on_incoming(at_target.put_nowait)
+
+        caller_call = await caller.dial(f"sip:b@{own}")
+        first = await asyncio.wait_for(at_bot.get(), 5)
+        await first.answer()
+        await caller_call.wait_established()
+        await first.wait_established()
+        second = await bot_out.dial(f"sip:t@{own}")
+        target_call = await asyncio.wait_for(at_target.get(), 5)
+        await target_call.answer()
+        await second.wait_established()
+        await target_call.wait_established()
+        await asyncio.sleep(0.5)  # both calls' audio is up
+        return Legs(caller_call, first, second, target_call)
+
+    return connect
+
+
+def closed(call) -> asyncio.Future:
+    future = asyncio.get_running_loop().create_future()
+    call.on(lambda e: e.event is Event.CALL_CLOSED and not future.done() and future.set_result(0))
+    return future
+
+
+@pytest.mark.parametrize(
+    ("caller_codec", "target_codec"),
+    [
+        ("pcmu", "pcmu"),
+        (G722, "pcmu"),
+        (OPUS, "pcmu"),
+        (OPUS, G722),
+        ("pcma", OPUS),
+    ],
+)
+async def test_bridged_calls_hear_each_other(legs, caller_codec, target_codec):
+    calls = await legs(caller_codec, target_codec)
+    level, _ = await heard(calls.caller, calls.target, 440)
+    assert level < SILENT, "the target heard the caller before the bridge"
+
+    await calls.first.bridge(calls.second)
+
+    _, share = await heard(calls.caller, calls.target, 440)
+    assert share > HEARD
+    _, share = await heard(calls.target, calls.caller, 1000)
+    assert share > HEARD
+
+
+async def test_one_call_encrypted_and_the_other_not(legs):
+    calls = await legs(G722, "pcmu", encrypt_first=True)
+
+    await calls.first.bridge(calls.second)
+
+    _, share = await heard(calls.caller, calls.target, 440)
+    assert share > HEARD
+    _, share = await heard(calls.target, calls.caller, 1000)
+    assert share > HEARD
+
+
+async def test_the_application_hears_and_sends_nothing_while_bridged(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    drain(calls.first)
+    drain(calls.second)
+
+    await heard(calls.caller, calls.target, 440)
+
+    assert calls.first.audio.read(1 << 16) == b""
+    assert calls.second.audio.read(1 << 16) == b""
+    with pytest.raises(AudioBridged):
+        calls.first.audio.write(b"\0" * 320)
+    with pytest.raises(AudioBridged):
+        calls.second.audio.flush_tx()
+
+
+async def test_audio_queued_before_the_bridge_is_discarded(legs):
+    calls = await legs()
+    info = calls.second.audio.info()
+    queued = calls.second.audio.write(b"\1\0" * info.tx_sample_rate)  # a second of audio
+
+    await calls.first.bridge(calls.second)
+    await asyncio.sleep(0.2)
+
+    assert calls.second.audio.stats().tx_flushed_bytes > queued // 2
+
+
+async def test_each_call_names_the_one_it_is_bridged_with(legs):
+    calls = await legs()
+    assert calls.first.bridged_with is None
+
+    await calls.first.bridge(calls.second)
+
+    assert calls.first.bridged_with is calls.second
+    assert calls.second.bridged_with is calls.first
+
+
+async def test_a_bridge_counts_the_frames_it_carries(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+
+    await heard(calls.caller, calls.target, 440)
+
+    for call in (calls.first, calls.second):
+        stats = call.audio.stats()
+        assert stats.bridge_frames > 50  # more than a second of 20 ms frames
+        assert stats.bridge_dropped_frames == 0
+
+
+async def test_a_held_call_is_silent_to_the_other_and_returns(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+
+    await calls.caller.hold()
+    await asyncio.sleep(1.0)
+    level, _ = await heard(calls.caller, calls.target, 440)
+    assert level < SILENT
+
+    await calls.caller.resume()
+    await asyncio.sleep(1.5)
+    _, share = await heard(calls.caller, calls.target, 440)
+    assert share > HEARD
+    assert calls.first.bridged_with is calls.second
+
+
+async def test_unbridge_gives_the_audio_back_to_the_application(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+
+    await calls.second.unbridge()
+
+    assert calls.first.bridged_with is None and calls.second.bridged_with is None
+    _, share = await heard(calls.caller, calls.first, 440)
+    assert share > HEARD, "the bot does not hear the caller again"
+    level, _ = await heard(calls.caller, calls.target, 440)
+    assert level < SILENT, "the target still hears the caller"
+    _, share = await heard(calls.second, calls.target, 1000)
+    assert share > HEARD, "the bot cannot speak to the target again"
+
+
+async def test_unbridge_of_a_call_in_no_bridge_does_nothing(legs):
+    calls = await legs()
+
+    await calls.first.unbridge()
+
+    assert calls.first.bridged_with is None
+
+
+async def test_a_bridge_ends_when_one_call_closes(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    first_closed = closed(calls.first)
+
+    await calls.caller.hangup()
+    await asyncio.wait_for(first_closed, 5)
+
+    assert calls.second.bridged_with is None
+    assert calls.second.state is CallState.ESTABLISHED
+    _, share = await heard(calls.target, calls.second, 1000)
+    assert share > HEARD, "the bot does not hear the target after the caller left"
+
+
+async def test_a_call_bridges_again_after_its_bridge_ended(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    await calls.first.unbridge()
+
+    await calls.second.bridge(calls.first)
+
+    _, share = await heard(calls.target, calls.caller, 1000)
+    assert share > HEARD
+
+
+async def test_a_call_cannot_be_bridged_with_itself(legs):
+    calls = await legs()
+
+    with pytest.raises(ValueError):
+        await calls.first.bridge(calls.first)
+
+
+async def test_a_bridged_call_cannot_be_bridged_again(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+
+    with pytest.raises(BridgeError, match="already bridged"):
+        await calls.first.bridge(calls.caller)
+    with pytest.raises(BridgeError, match="already bridged"):
+        await calls.target.bridge(calls.second)
+    assert calls.first.bridged_with is calls.second
+
+
+async def test_a_call_that_is_not_answered_cannot_be_bridged(local_stack, legs):
+    agent, own, _ = local_stack
+    calls = await legs()
+    ringer = await agent("r")
+    await agent("quiet")
+    ringing = await ringer.dial(f"sip:quiet@{own}")
+    await asyncio.sleep(0.3)
+
+    with pytest.raises(BridgeError, match="established"):
+        await calls.first.bridge(ringing)
+    assert calls.first.bridged_with is None
+    await ringing.hangup()
+
+
+async def test_a_closed_call_cannot_be_bridged(legs):
+    calls = await legs()
+    gone = closed(calls.second)
+    await calls.target.hangup()
+    await asyncio.wait_for(gone, 5)
+
+    with pytest.raises(StaleHandleError):
+        await calls.first.bridge(calls.second)
