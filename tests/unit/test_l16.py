@@ -13,14 +13,19 @@ import pytest
 
 pytest.importorskip("baresip._native")
 
-from pcm_helpers import heard
+from pcm_helpers import heard, short_frames_keep_pace
 
 from baresip import BaresipError
 
 
 @pytest.mark.parametrize(
     ("codec", "rate", "channels"),
-    [("L16/48000/1", 48000, 1), ("L16/16000/2", 16000, 2), ("L16/8000/1", 8000, 1)],
+    [
+        # L16 at 48 kHz mono has 10 ms frames.
+        pytest.param("L16/48000/1", 48000, 1, marks=short_frames_keep_pace),
+        ("L16/16000/2", 16000, 2),
+        ("L16/8000/1", 8000, 1),
+    ],
 )
 async def test_a_call_on_l16_carries_audio_both_ways(local_stack, codec, rate, channels):
     agent, own, _ = local_stack

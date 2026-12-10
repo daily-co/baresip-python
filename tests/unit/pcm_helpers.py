@@ -10,8 +10,12 @@ import asyncio
 import contextlib
 import functools
 import math
+import os
 import struct
+import sys
 import time
+
+import pytest
 
 from baresip.errors import BaresipError
 
@@ -39,6 +43,18 @@ def tone(freq: int, rate: int, channels: int, samples: int, start: int = 0) -> b
     if end <= len(second):
         return second[begin:end]
     return second[begin:] + second[: end - len(second)]
+
+
+# GitHub's macOS runners take 14 to 18 ms for a 10 ms sleep. A call with
+# 10 ms frames then sends about half its packets, and the far end's jitter
+# buffer counts nearly all of them late (measured there: 231 packets sent
+# in 4 s where 450 were due, 222 of them late, 2.07 s of audio heard). That
+# holds for any such call, so the tests that need short frames to arrive
+# whole cannot run there; Linux runners and real Macs keep the pace.
+short_frames_keep_pace = pytest.mark.skipif(
+    sys.platform == "darwin" and bool(os.environ.get("CI")),
+    reason="this runner's timers are too coarse for 10 ms frames",
+)
 
 
 def share_at(pcm: bytes, rate: int, channels: int, freq: float) -> tuple[float, float]:
