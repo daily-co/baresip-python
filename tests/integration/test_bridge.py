@@ -97,6 +97,64 @@ async def test_a_caller_hears_the_echo_through_a_bridge(caller_codec):
         await runtime.close()
 
 
+async def test_a_bridge_survives_a_change_of_codec_on_one_call():
+    # The switch renegotiates the bot's call to its echo service from PCMU
+    # to G.722: the call's streams are replaced under the bridge, at another
+    # sample rate, and the bridge converts to the new one from then on.
+    runtime = Runtime()
+    await runtime.start(Config(net_interface="127.0.0.1", max_concurrent_calls=None))
+    try:
+        bot = await UserAgent.create(
+            runtime,
+            Account(
+                user="1003",
+                password="bench1234",
+                domain=DOMAIN,
+                audio_codecs=("pcmu", "g722"),
+            ),
+        )
+        caller = await UserAgent.create(
+            runtime,
+            Account(user="1004", password="bench1234", domain=DOMAIN, audio_codecs=("pcmu",)),
+        )
+        await bot.register()
+        await caller.register()
+        at_bot: asyncio.Queue = asyncio.Queue()
+        bot.on_incoming(at_bot.put_nowait)
+        caller_call = await caller.dial(f"sip:1003@{DOMAIN}")
+        first = await asyncio.wait_for(at_bot.get(), 10)
+        await first.answer()
+        await caller_call.wait_established()
+        await first.wait_established()
+        second = await bot.dial(f"sip:9196@{DOMAIN}")
+        await second.wait_established()
+        await asyncio.sleep(1.0)
+        await first.bridge(second)
+        _, share = await heard(caller_call, caller_call, 440, seconds=1.5)
+        assert share > 0.8
+        before = second.audio.info().rx_sample_rate
+        other = "G722" if before == 8000 else "PCMU"
+
+        channels = await asyncio.to_thread(fs_cli, "show channels")
+        echo = [
+            line.split(",")[0]
+            for line in channels.splitlines()
+            if "9196" in line and "/1003@" in line
+        ]
+        assert len(echo) == 1
+        result = await asyncio.to_thread(fs_cli, f"uuid_media_reneg {echo[0]} ={other}")
+        assert "+OK" in result
+        await asyncio.sleep(2.0)
+
+        assert second.audio.info().rx_sample_rate != before, "the codec did not change"
+        assert first.bridged_with is second
+        _, share = await heard(caller_call, caller_call, 440, seconds=1.5)
+        assert share > 0.8, "the bridge does not carry audio at the new rate"
+    finally:
+        await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
+        await runtime.close()
+
+
 SOAK_SECONDS = int(os.environ.get("BRIDGE_SOAK_SECONDS", "600"))
 
 
