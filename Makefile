@@ -54,10 +54,16 @@ TSAN_TESTS = tests/unit/test_ring.py tests/unit/test_lifecycle.py \
 	tests/unit/test_audio.py
 
 # Tests that make calls, for the threads only a live call has: a bridge's
-# receive threads writing into the other call's transmit ring. macOS only.
-# On Linux the TSan runtime itself aborts in any test with an established
-# call ("CHECK failed: tsan_interceptors_posix.cpp ... thr->slot", then a
-# segmentation fault), bridged or not, so the Linux lane cannot run them.
+# receive threads writing into the other call's transmit ring.
+#
+# On Linux they need a stack built with BP_PTHREAD_THREADS=1 (`make native`
+# and `make ext-tsan` both read it; the CI lane sets it). The stack starts
+# its threads with C11's thrd_create there, which glibc turns into
+# pthread_create by an internal call that TSan does not see, and a thread
+# TSan does not know crashes at its first watched access ("CHECK failed:
+# tsan_interceptors_posix.cpp ... thr->slot", then a segmentation fault).
+# With the variable set the stack starts its threads with pthread_create
+# itself, as it always does on macOS.
 TSAN_CALL_TESTS = tests/unit/test_bridge.py
 
 # The ASan runtime must own malloc from CPython's first allocation, so it
@@ -107,7 +113,7 @@ test-tsan:
 	rm -f build/tsan-report.*
 	LD_PRELOAD=$$(cc -print-file-name=libtsan.so) \
 	TSAN_OPTIONS=halt_on_error=1:suppressions=$(CURDIR)/sanitizers/tsan.supp:log_path=$(CURDIR)/build/tsan-report \
-	.venv/bin/python -m pytest $(TSAN_TESTS); \
+	.venv/bin/python -m pytest $(TSAN_TESTS) $(TSAN_CALL_TESTS); \
 	status=$$?; cat build/tsan-report.* 2>/dev/null; exit $$status
 endif
 

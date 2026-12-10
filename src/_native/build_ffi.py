@@ -289,6 +289,14 @@ if _sanitize:
     ]
     _extra_link_args += [f"-fsanitize={_sanitize}"]
 
+# A stack built with BP_PTHREAD_THREADS (see scripts/build_native.py) has
+# its own thrd_create and the rest of the C11 thread functions, on top of
+# pthreads. The C library has functions of the same names, and a loaded
+# extension's calls would find those first; binding the extension's symbols
+# to itself keeps its calls on the stack's own.
+if os.environ.get("BP_PTHREAD_THREADS") and platform.system() == "Linux":
+    _extra_link_args += ["-Wl,-Bsymbolic"]
+
 ffi.set_source(
     "baresip._native",
     # The entire C surface visible to Python is shim.h — never a raw

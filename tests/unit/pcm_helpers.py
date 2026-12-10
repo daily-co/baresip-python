@@ -51,7 +51,12 @@ def tone(freq: int, rate: int, channels: int, samples: int, start: int = 0) -> b
 # in 4 s where 450 were due, 222 of them late, 2.07 s of audio heard). That
 # holds for any such call, so the tests that need short frames to arrive
 # whole cannot run there; Linux runners and real Macs keep the pace.
-COARSE_TIMERS = sys.platform == "darwin" and bool(os.environ.get("CI"))
+#
+# A run under the thread sanitizer is several times slower and ticks as
+# unevenly, so it counts as the same.
+COARSE_TIMERS = (sys.platform == "darwin" and bool(os.environ.get("CI"))) or (
+    "TSAN_OPTIONS" in os.environ
+)
 short_frames_keep_pace = pytest.mark.skipif(
     COARSE_TIMERS, reason="this runner's timers are too coarse for 10 ms frames"
 )

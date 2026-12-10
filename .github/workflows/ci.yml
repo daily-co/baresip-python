@@ -71,6 +71,9 @@ jobs:
       options: --privileged
     env:
       UV_PYTHON_PREFERENCE: only-system
+      # The stack starts its threads with pthread_create, which TSan sees;
+      # see TSAN_CALL_TESTS in the Makefile.
+      BP_PTHREAD_THREADS: "1"
     steps:
       # TSan maps its shadow memory at fixed addresses and aborts at startup
       # ("unexpected memory mapping") when the kernel's mmap randomization
