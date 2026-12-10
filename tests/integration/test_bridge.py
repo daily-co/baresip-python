@@ -16,17 +16,18 @@ and the whole way back.
 
 import asyncio
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("baresip._native")
+lib = pytest.importorskip("baresip._native").lib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "unit"))
 
 from pcm_helpers import heard
-from test_telephony_gates import fs_cli
+from test_telephony_gates import CONTAINER, fs_cli
 
 from baresip import Account, CallState, Config, Event
 from baresip.runtime import Runtime
@@ -151,6 +152,100 @@ async def test_a_bridge_survives_a_change_of_codec_on_one_call():
         _, share = await heard(caller_call, caller_call, 440, seconds=1.5)
         assert share > 0.8, "the bridge does not carry audio at the new rate"
     finally:
+        await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
+        await runtime.close()
+
+
+def shape_switch_network(netem: str | None) -> bool:
+    """Delay, jitter and drop what the switch sends, or stop doing so (None).
+
+    Linux's netem does it, on the switch's interface. The switch's container
+    has neither the tool nor the permission, so a helper container that
+    shares its network applies it. False when that cannot be done here.
+    """
+    command = f"replace dev eth0 root netem {netem}" if netem else "del dev eth0 root"
+    script = f"apk add -q iproute2-tc >/dev/null 2>&1; tc qdisc {command}"
+    try:
+        done = subprocess.run(
+            ["docker", "run", "--rm", "--net", f"container:{CONTAINER}", "--cap-add", "NET_ADMIN"]
+            + ["alpine:3", "sh", "-c", script],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+async def test_a_bridge_carries_audio_through_jitter_and_loss():
+    # 40 ms of delay with 20 ms of jitter and 2% loss on everything the
+    # switch sends, which the caller's audio crosses three times on its way
+    # to the echo service and back. A packet that is lost or too late is a
+    # short gap for the bridge: it sends silence, keeps its buffer shallow,
+    # counts the gap and says so.
+    runtime = Runtime()
+    await runtime.start(Config(net_interface="127.0.0.1", max_concurrent_calls=None))
+    shaped = False
+    try:
+        bot = await UserAgent.create(
+            runtime,
+            Account(user="1003", password="bench1234", domain=DOMAIN, audio_codecs=("pcmu",)),
+        )
+        caller = await UserAgent.create(
+            runtime,
+            Account(user="1004", password="bench1234", domain=DOMAIN, audio_codecs=("pcmu",)),
+        )
+        await bot.register()
+        await caller.register()
+        at_bot: asyncio.Queue = asyncio.Queue()
+        bot.on_incoming(at_bot.put_nowait)
+        caller_call = await caller.dial(f"sip:1003@{DOMAIN}")
+        first = await asyncio.wait_for(at_bot.get(), 10)
+        await first.answer()
+        await caller_call.wait_established()
+        await first.wait_established()
+        second = await bot.dial(f"sip:9196@{DOMAIN}")
+        await second.wait_established()
+        await asyncio.sleep(1.0)
+        await first.bridge(second)
+        warned: list = []
+        for call in (first, second):
+            call.on_audio_warning(lambda w: warned.append(w) if w.direction == "bridge" else None)
+        # Warn about a slipping bridge every ten seconds, not every minute.
+        await runtime.cmd(lib.BP_CMD_TEST_BRIDGE, args=f"{first.handle} 0 10")
+        _, share = await heard(caller_call, caller_call, 440, seconds=3.0)
+        assert share > 0.8
+
+        shaped = await asyncio.to_thread(shape_switch_network, "delay 40ms 20ms loss 2%")
+        if not shaped:
+            pytest.skip("the switch's network cannot be shaped here")
+        before = [c.audio.stats() for c in (first, second)]
+        shares = [(await heard(caller_call, caller_call, 440, seconds=5.0))[1] for _ in range(4)]
+
+        assert first.bridged_with is second
+        assert sum(1 for share in shares if share > 0.8) >= 3, f"stretches: {shares}"
+        for call, was in zip((first, second), before, strict=True):
+            now = call.audio.stats()
+            carried = now.bridge_frames - was.bridge_frames
+            slipped = (now.bridge_dropped_frames - was.bridge_dropped_frames) + (
+                now.bridge_gap_frames - was.bridge_gap_frames
+            )
+            assert carried > 800, "the bridge carried too little"
+            assert 0 < slipped <= carried * 0.10, f"slipped {slipped} of {carried}"
+            # No delay builds up: the buffer between the calls stays under its limit.
+            info = call.audio.info()
+            assert now.tx_buffered <= info.tx_sample_rate * info.tx_channels * 2 * 120 // 1000
+        assert warned, "a slipping bridge was not reported"
+
+        await asyncio.to_thread(shape_switch_network, None)
+        shaped = False
+        await asyncio.sleep(1.0)
+        _, share = await heard(caller_call, caller_call, 440, seconds=3.0)
+        assert share > 0.8, "the bridge did not recover"
+    finally:
+        if shaped:
+            await asyncio.to_thread(shape_switch_network, None)
         await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
         await runtime.close()
 
