@@ -13,19 +13,14 @@ import pytest
 
 pytest.importorskip("baresip._native")
 
-from pcm_helpers import heard, short_frames_keep_pace
+from pcm_helpers import carries
 
 from baresip import BaresipError
 
 
 @pytest.mark.parametrize(
     ("codec", "rate", "channels"),
-    [
-        # L16 at 48 kHz mono has 10 ms frames.
-        pytest.param("L16/48000/1", 48000, 1, marks=short_frames_keep_pace),
-        ("L16/16000/2", 16000, 2),
-        ("L16/8000/1", 8000, 1),
-    ],
+    [("L16/48000/1", 48000, 1), ("L16/16000/2", 16000, 2), ("L16/8000/1", 8000, 1)],
 )
 async def test_a_call_on_l16_carries_audio_both_ways(local_stack, codec, rate, channels):
     agent, own, _ = local_stack
@@ -44,10 +39,8 @@ async def test_a_call_on_l16_carries_audio_both_ways(local_stack, codec, rate, c
     info = placed.audio.info()
     assert (info.tx_sample_rate, info.tx_channels) == (rate, channels)
     assert (info.rx_sample_rate, info.rx_channels) == (rate, channels)
-    _, share = await heard(placed, received, 440)
-    assert share > 0.8
-    _, share = await heard(received, placed, 1000)
-    assert share > 0.8
+    assert await carries(placed, received, 440)
+    assert await carries(received, placed, 1000)
     await placed.hangup()
 
 

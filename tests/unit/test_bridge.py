@@ -19,7 +19,7 @@ import pytest
 
 native = pytest.importorskip("baresip._native")
 
-from pcm_helpers import drain, heard, short_frames_keep_pace
+from pcm_helpers import carries, drain, heard, short_frames_keep_pace
 
 from baresip import AudioBridged, BridgeError, CallState, Event, StaleHandleError
 
@@ -160,7 +160,6 @@ async def test_calls_with_different_packet_lengths(legs, ptimes):
         assert now.bridge_dropped_frames <= 5
 
 
-@short_frames_keep_pace  # L16 at 44.1 kHz has 10 ms frames
 async def test_calls_whose_rates_cannot_be_converted_are_not_bridged(legs):
     # 44.1 kHz is no whole multiple of 8 kHz.
     calls = await legs("L16/44100/1", "pcmu")
@@ -169,18 +168,16 @@ async def test_calls_whose_rates_cannot_be_converted_are_not_bridged(legs):
         await calls.first.bridge(calls.second)
 
     assert calls.first.bridged_with is None
-    _, share = await heard(calls.caller, calls.first, 440)
-    assert share > HEARD, "the refused bridge took the bot's audio"
+    assert await carries(calls.caller, calls.first, 440), "the refused bridge took the bot's audio"
 
 
-@short_frames_keep_pace  # L16 at 44.1 kHz has 10 ms frames
 async def test_two_calls_at_the_same_unusual_rate_are_bridged(legs):
     calls = await legs("L16/44100/1", "L16/44100/1")
 
     await calls.first.bridge(calls.second)
 
-    _, share = await heard(calls.caller, calls.target, 440)
-    assert share > HEARD
+    assert await carries(calls.caller, calls.target, 440)
+    assert calls.first.audio.stats().bridge_frames > 50
 
 
 async def test_the_application_hears_and_sends_nothing_while_bridged(legs):

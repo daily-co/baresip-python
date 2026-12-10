@@ -51,9 +51,9 @@ def tone(freq: int, rate: int, channels: int, samples: int, start: int = 0) -> b
 # in 4 s where 450 were due, 222 of them late, 2.07 s of audio heard). That
 # holds for any such call, so the tests that need short frames to arrive
 # whole cannot run there; Linux runners and real Macs keep the pace.
+COARSE_TIMERS = sys.platform == "darwin" and bool(os.environ.get("CI"))
 short_frames_keep_pace = pytest.mark.skipif(
-    sys.platform == "darwin" and bool(os.environ.get("CI")),
-    reason="this runner's timers are too coarse for 10 ms frames",
+    COARSE_TIMERS, reason="this runner's timers are too coarse for 10 ms frames"
 )
 
 
@@ -124,3 +124,17 @@ async def heard(sender, listener, freq: int, seconds: float = 1.0) -> tuple[floa
         await asyncio.sleep(0.01)
     info = listener.audio.info()
     return share_at(bytes(got), info.rx_sample_rate, info.rx_channels, freq)
+
+
+async def carries(sender, listener, freq: int, seconds: float = 1.0) -> bool:
+    """Whether a tone sent on ``sender`` arrives whole at ``listener``.
+
+    Where short frames cannot keep pace (see ``COARSE_TIMERS``) and the
+    sender's are shorter than 20 ms, the tone arrives in pieces whatever the
+    code under test does; that it arrives at all is then what is checked.
+    L16 at 44.1 and 48 kHz always has 10 ms frames, so its tests come here.
+    """
+    level, share = await heard(sender, listener, freq, seconds)
+    if COARSE_TIMERS and sender.audio.info().tx_ptime_ms < 20:
+        return level > 1000
+    return share > 0.8
