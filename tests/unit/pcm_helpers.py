@@ -8,6 +8,7 @@
 
 import asyncio
 import contextlib
+import functools
 import math
 import struct
 import time
@@ -15,13 +16,29 @@ import time
 from baresip.errors import BaresipError
 
 
-def tone(freq: float, rate: int, channels: int, samples: int, start: int = 0) -> bytes:
-    """``samples`` frames of a sine at ``freq``, the same on every channel."""
+@functools.lru_cache(maxsize=32)
+def _one_second(freq: int, rate: int, channels: int) -> bytes:
     out = bytearray()
-    for i in range(samples):
-        value = int(12000 * math.sin(2 * math.pi * freq * (start + i) / rate))
+    for i in range(rate):
+        value = int(12000 * math.sin(2 * math.pi * freq * i / rate))
         out += struct.pack("<h", value) * channels
     return bytes(out)
+
+
+def tone(freq: int, rate: int, channels: int, samples: int, start: int = 0) -> bytes:
+    """``samples`` frames of a sine at ``freq`` Hz, the same on every channel.
+
+    Cut from one cached second of the tone, so a sender never falls behind
+    its own arithmetic: ``freq`` is a whole number of hertz, and the tone
+    repeats every second.
+    """
+    second = _one_second(int(freq), rate, channels)
+    width = 2 * channels
+    begin = (start % rate) * width
+    end = begin + samples * width
+    if end <= len(second):
+        return second[begin:end]
+    return second[begin:] + second[: end - len(second)]
 
 
 def share_at(pcm: bytes, rate: int, channels: int, freq: float) -> tuple[float, float]:
@@ -58,24 +75,36 @@ def drain(call) -> None:
         call.audio.read(1 << 20)
 
 
-async def heard(sender, listener, freq: float, seconds: float = 1.0) -> tuple[float, float]:
-    """Send a tone on ``sender`` for ``seconds``; what ``listener`` receives of it."""
+async def heard(sender, listener, freq: int, seconds: float = 1.0) -> tuple[float, float]:
+    """Send a tone on ``sender`` for ``seconds``; what ``listener`` receives of it.
+
+    The sender keeps a little audio queued ahead of the call's clock and
+    makes up for a late wake-up, so a busy machine does not starve the call
+    and put gaps of its own into the tone.
+    """
     out = sender.audio.info()
     rate, channels, frame = out.tx_sample_rate, out.tx_channels, out.tx_sample_rate // 50
+    # Queued ahead of the call's clock: 60 ms, or two of the call's own
+    # frames when those are longer, so that it always finds a whole one.
+    lead = max(3, 2 * out.tx_ptime_ms // 20)
     got = bytearray()
-    position, tick = 0, time.monotonic()
-    # Let the tone reach the listener before measuring: the first part of a
-    # second holds whatever was in flight.
-    for i in range(int((seconds + 0.5) * 50)):
-        with contextlib.suppress(BaresipError):
-            sender.audio.write(tone(freq, rate, channels, frame, position))
-        position += frame
-        if i == 25:
+    written, start = 0, time.monotonic()
+    settle, total = 0.5, seconds + 0.5
+    listening = False
+    while (elapsed := time.monotonic() - start) < total:
+        due = int(elapsed / 0.02) + lead
+        while written < due:
+            with contextlib.suppress(BaresipError):
+                sender.audio.write(tone(freq, rate, channels, frame, written * frame))
+            written += 1
+        # Let the tone reach the listener before measuring: the first part
+        # of a second holds whatever was in flight.
+        if not listening and elapsed >= settle:
             drain(listener)
-        elif i > 25:
+            listening = True
+        elif listening:
             with contextlib.suppress(BaresipError):
                 got += listener.audio.read(1 << 16)
-        tick += 0.02
-        await asyncio.sleep(max(0.0, tick - time.monotonic()))
+        await asyncio.sleep(0.01)
     info = listener.audio.info()
     return share_at(bytes(got), info.rx_sample_rate, info.rx_channels, freq)

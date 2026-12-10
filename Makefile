@@ -47,12 +47,18 @@ ext-tsan:
 
 # The TSan scope is deliberately narrow: the lane watches the
 # thread-boundary architecture (re thread / pacing threads / log drain /
-# Python threads over the rings and the handle table, and a bridge's
-# receive threads writing into the other call's transmit ring), not the
-# whole suite. Expand it only if it catches something.
+# Python threads over the rings and the handle table), not the whole
+# suite. Expand it only if it catches something.
 TSAN_TESTS = tests/unit/test_ring.py tests/unit/test_lifecycle.py \
 	tests/unit/test_shutdown_paths.py tests/unit/test_runtime.py \
-	tests/unit/test_audio.py tests/unit/test_bridge.py
+	tests/unit/test_audio.py
+
+# Tests that make calls, for the threads only a live call has: a bridge's
+# receive threads writing into the other call's transmit ring. macOS only.
+# On Linux the TSan runtime itself aborts in any test with an established
+# call ("CHECK failed: tsan_interceptors_posix.cpp ... thr->slot", then a
+# segmentation fault), bridged or not, so the Linux lane cannot run them.
+TSAN_CALL_TESTS = tests/unit/test_bridge.py
 
 # The ASan runtime must own malloc from CPython's first allocation, so it
 # is preloaded into the python binary itself — never via `uv run`: the
@@ -84,7 +90,8 @@ test-tsan:
 	rm -f build/tsan-report.*
 	DYLD_INSERT_LIBRARIES=$$(clang -print-file-name=libclang_rt.tsan_osx_dynamic.dylib) \
 	TSAN_OPTIONS=halt_on_error=1:suppressions=$(CURDIR)/sanitizers/tsan.supp:log_path=$(CURDIR)/build/tsan-report \
-	.venv/bin/python -m pytest $(filter-out tests/unit/test_shutdown_paths.py,$(TSAN_TESTS)); \
+	.venv/bin/python -m pytest $(filter-out tests/unit/test_shutdown_paths.py,$(TSAN_TESTS)) \
+		$(TSAN_CALL_TESTS); \
 	status=$$?; cat build/tsan-report.* 2>/dev/null; exit $$status
 else
 test-san:
