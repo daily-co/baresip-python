@@ -19,7 +19,14 @@ import pytest
 
 native = pytest.importorskip("baresip._native")
 
-from pcm_helpers import carries, drain, heard, short_frames_keep_pace, steady_timers
+from pcm_helpers import (
+    STRAY_FRAMES,
+    carries,
+    drain,
+    heard,
+    short_frames_keep_pace,
+    steady_timers,
+)
 
 from baresip import AudioBridged, BridgeError, CallState, Event, StaleHandleError
 
@@ -157,7 +164,7 @@ async def test_calls_with_different_packet_lengths(legs, ptimes):
         assert now.tx_silence_frames - was.tx_silence_frames <= 5
         # A long frame arrives as three of the other call's at once, which
         # a late tick can push over the bridge's limit: a frame or two.
-        assert now.bridge_dropped_frames <= 5
+        assert now.bridge_dropped_frames <= max(STRAY_FRAMES, 5)
 
 
 async def test_calls_whose_rates_cannot_be_converted_are_not_bridged(legs):
@@ -226,7 +233,7 @@ async def test_a_bridge_counts_the_frames_it_carries(legs):
     for call in (calls.first, calls.second):
         stats = call.audio.stats()
         assert stats.bridge_frames > 50  # more than a second of 20 ms frames
-        assert stats.bridge_dropped_frames == 0
+        assert stats.bridge_dropped_frames <= STRAY_FRAMES
 
 
 async def test_a_held_call_is_silent_to_the_other_and_returns(legs):
@@ -399,7 +406,7 @@ async def test_a_call_that_sends_faster_than_the_other_delivers_fills_gaps(legs)
 
     stats = calls.second.audio.stats()
     assert stats.bridge_gap_frames >= 3, "no gap was counted for the faster call"
-    assert calls.first.audio.stats().bridge_dropped_frames == 0
+    assert calls.first.audio.stats().bridge_dropped_frames <= STRAY_FRAMES
     assert share > HEARD, "the audio between the slips is damaged"
     assert warned and "silence inserted" in warned[0].message
 

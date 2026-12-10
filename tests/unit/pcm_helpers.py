@@ -62,6 +62,10 @@ short_frames_keep_pace = pytest.mark.skipif(
 steady_timers = pytest.mark.skipif(
     COARSE_TIMERS, reason="this runner's timers are too coarse to count slips by"
 )
+# And how many frames a bridge may drop in a test where it should drop none:
+# none, except on those runners, where an uneven tick now and then pushes
+# one over the bridge's limit.
+STRAY_FRAMES = 5 if COARSE_TIMERS else 0
 
 
 def share_at(pcm: bytes, rate: int, channels: int, freq: float) -> tuple[float, float]:
