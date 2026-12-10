@@ -19,7 +19,7 @@ import pytest
 
 native = pytest.importorskip("baresip._native")
 
-from pcm_helpers import carries, drain, heard, short_frames_keep_pace
+from pcm_helpers import carries, drain, heard, short_frames_keep_pace, steady_timers
 
 from baresip import AudioBridged, BridgeError, CallState, Event, StaleHandleError
 
@@ -351,6 +351,7 @@ def bridge_warnings(call) -> list:
     return got
 
 
+@steady_timers
 async def test_a_bridge_between_equal_clocks_does_not_slip(legs):
     calls = await legs()
     await calls.first.bridge(calls.second)
@@ -403,6 +404,7 @@ async def test_a_call_that_sends_faster_than_the_other_delivers_fills_gaps(legs)
     assert warned and "silence inserted" in warned[0].message
 
 
+@steady_timers
 async def test_a_hold_is_not_counted_as_a_slip(legs):
     calls = await legs()
     await calls.first.bridge(calls.second)

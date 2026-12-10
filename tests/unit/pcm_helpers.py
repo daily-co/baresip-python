@@ -55,6 +55,13 @@ COARSE_TIMERS = sys.platform == "darwin" and bool(os.environ.get("CI"))
 short_frames_keep_pace = pytest.mark.skipif(
     COARSE_TIMERS, reason="this runner's timers are too coarse for 10 ms frames"
 )
+# The same timers make the two sides of a bridge tick unevenly, which the
+# bridge counts as audio that came late: a handful of frames in a few
+# seconds (measured there: 5 in a test that allows 3). Tests that tell a
+# slip from no slip by such small counts cannot run there.
+steady_timers = pytest.mark.skipif(
+    COARSE_TIMERS, reason="this runner's timers are too coarse to count slips by"
+)
 
 
 def share_at(pcm: bytes, rate: int, channels: int, freq: float) -> tuple[float, float]:
