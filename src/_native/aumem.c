@@ -92,6 +92,22 @@
 #define BP_AUDIO_HEALTH_MS 1000
 #define BP_AUDIO_TX_STARVED_MIN 3
 
+/* The deepest a bridged peer's transmit ring may get, in milliseconds.
+ * It normally holds a frame or two; past this, frames are dropped, so a
+ * stall on the peer's side cannot turn into lasting delay. */
+#define BP_BRIDGE_MAX_DEPTH_MS 120
+
+/* The longest silence in a bridged call's audio that counts as a gap. */
+#define BP_BRIDGE_GAP_MS 60
+
+/* How often a bridged call that slips is warned about, in seconds, and
+ * how many frames must slip in that time. One late frame now and then is
+ * scheduling, not a clock: the two sides of a bridge tick a frame apart at
+ * most, and a tick that comes early finds nothing. */
+#define BP_BRIDGE_WARN_SECS 60
+#define BP_BRIDGE_WARN_MIN 3
+static uint32_t g_bridge_warn_secs = BP_BRIDGE_WARN_SECS;
+
 struct bp_audio_slot {
     uint32_t call_handle; /* 0 = slot free */
     uint32_t epoch;       /* bumped on every unpublish */
@@ -118,7 +134,19 @@ struct bp_audio_slot {
      * transmit thread reads it without. */
     RE_ATOMIC uint32_t bridge_to;
     uint64_t br_frames;  /* frames carried to the peer */
-    uint64_t br_dropped; /* frames not carried: peer's ring too deep, no conversion */
+    uint64_t br_dropped; /* frames dropped: the peer's ring was over its limit */
+    uint64_t br_unsent;  /* frames the peer had no stream, or no conversion, for */
+    uint64_t br_gaps;    /* frames of silence sent in a short gap in the peer's audio */
+
+    /* A slip warning covers a window of BP_BRIDGE_WARN_SECS. */
+    uint64_t prev_br_dropped;
+    uint64_t prev_br_gaps;
+    uint32_t br_window; /* seconds into the current window */
+
+    /* Test only: run this call's transmit clock fast by this many parts
+     * per million (slow when negative), to stand in for a far end whose
+     * clock differs. */
+    RE_ATOMIC int32_t test_tx_skew_ppm;
 
     /* The health sampler's previous snapshots, for per-window deltas. */
     uint64_t prev_tx_starved;
@@ -261,6 +289,8 @@ struct ausrc_st {
     thrd_t thread;
     RE_ATOMIC bool run;
     bool started;
+    bool br_had_audio;      /* bridged, and audio has been sent */
+    uint32_t br_silent_run; /* frames of silence since that audio */
 };
 
 static void src_destructor(void *v)
@@ -280,10 +310,12 @@ static int src_thread(void *v)
 {
     struct ausrc_st *st = v;
     uint64_t t = tmr_jiffies();
+    uint64_t tick_us = 0; /* carried between ticks: the clock counts milliseconds */
 
     while (re_atomic_rlx(&st->run)) {
         struct auframe af;
         uint32_t got;
+        bool bridged;
         int dt;
 
         /* A requested flush drains here: this thread is the transmit
@@ -316,11 +348,34 @@ static int src_thread(void *v)
         /* A bridged call is fed in the peer's frame size, which need not
          * be this call's: wait for a whole frame, so that audio is never
          * split by a patch of silence. */
-        if (st->slot && re_atomic_rlx(&st->slot->bridge_to) &&
-            bp_ring_size(st->ring) < st->frame_bytes)
+        bridged = st->slot && re_atomic_rlx(&st->slot->bridge_to);
+        if (bridged && bp_ring_size(st->ring) < st->frame_bytes)
             got = 0;
         else
             got = bp_ring_read(st->ring, st->sampv, (uint32_t)st->frame_bytes);
+
+        /* A short gap in a bridged call's audio, with audio before and
+         * after it, is audio that came late: the other call's far end
+         * runs slower than this one sends, or the network held a packet
+         * back. A long silence is that far end being silent. */
+        if (!bridged) {
+            st->br_had_audio = false;
+            st->br_silent_run = 0;
+        } else if (got < st->frame_bytes) {
+            if (st->br_had_audio)
+                st->br_silent_run++;
+        } else {
+            if (st->br_silent_run && st->br_silent_run * st->prm.ptime <= BP_BRIDGE_GAP_MS) {
+                call_once(&g_audio_lock_once, audio_lock_init);
+                bp_mtx_lock(&g_audio_lock);
+                if (st->slot->tx == st->ring)
+                    st->slot->br_gaps += st->br_silent_run;
+                bp_mtx_unlock(&g_audio_lock);
+            }
+            st->br_silent_run = 0;
+            st->br_had_audio = true;
+        }
+
         if (got < st->frame_bytes) {
             struct bp_audio_slot *slot;
 
@@ -349,7 +404,12 @@ static int src_thread(void *v)
 
         /* Absolute deadline: a late tick shortens the next sleep instead
          * of shifting every one after it — relative sleeps drift. */
-        t += st->prm.ptime;
+        tick_us +=
+            (uint64_t)st->prm.ptime *
+            (uint64_t)(1000000 - (st->slot ? re_atomic_rlx(&st->slot->test_tx_skew_ppm) : 0)) /
+            1000;
+        t += tick_us / 1000;
+        tick_us %= 1000;
         dt = (int)(t - tmr_jiffies());
         if (dt > 2)
             sys_msleep(dt);
@@ -434,11 +494,6 @@ out:
 }
 
 /* -- receive: the "aumem" decode filter ------------------------------- */
-
-/* The deepest a bridged peer's transmit ring may get, in milliseconds.
- * It normally holds a frame or two; past this, frames are dropped, so a
- * stall on the peer's side cannot turn into lasting delay. */
-#define BP_BRIDGE_MAX_DEPTH_MS 120
 
 /* Room for one converted frame: 120 ms of 48 kHz stereo. */
 #define BP_BRIDGE_BUF_SAMPLES (48000 * 2 * 120 / 1000)
@@ -541,18 +596,18 @@ static bool bridge_frame(struct aumem_dec_st *st, const struct auframe *af)
     /* The peer's streams are being replaced (a hold, a renegotiation):
      * nothing to send into until they are back. */
     if (!peer->tx || !peer->tx_srate || !peer->tx_ch)
-        goto dropped;
+        goto unsent;
 
     if (peer->tx_srate != st->srate || peer->tx_ch != st->ch) {
         if (st->rs_orate != peer->tx_srate || st->rs_och != peer->tx_ch) {
             if (auresamp_setup(&st->rs, st->srate, st->ch, peer->tx_srate, peer->tx_ch))
-                goto dropped;
+                goto unsent;
             st->rs_orate = peer->tx_srate;
             st->rs_och = peer->tx_ch;
         }
         outc = RE_ARRAY_SIZE(st->rsbuf);
         if (auresamp(&st->rs, st->rsbuf, &outc, af->sampv, af->sampc))
-            goto dropped;
+            goto unsent;
         out = st->rsbuf;
     }
 
@@ -567,7 +622,13 @@ static bool bridge_frame(struct aumem_dec_st *st, const struct auframe *af)
     return true;
 
 dropped:
+    /* The peer sends slower than this call receives: a slip. */
     slot->br_dropped++;
+    bp_mtx_unlock(&g_audio_lock);
+    return true;
+
+unsent:
+    slot->br_unsent++;
     bp_mtx_unlock(&g_audio_lock);
     return true;
 }
@@ -862,6 +923,8 @@ int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out)
     out->rx_discarded = slot->rx_discarded;
     out->bridge_frames = slot->br_frames;
     out->bridge_dropped = slot->br_dropped;
+    out->bridge_unsent = slot->br_unsent;
+    out->bridge_gaps = slot->br_gaps;
     if (slot->tx) {
         bp_ring_stats_get(slot->tx, &rs);
         out->tx_rejected = rs.dropped;
@@ -882,10 +945,14 @@ int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out)
 
 static struct tmr g_health_tmr;
 
+enum health_kind { HEALTH_TX, HEALTH_RX, HEALTH_BRIDGE };
+
 struct health_warn {
     uint32_t call_handle;
-    bool tx;
-    uint64_t amount; /* starved frames (tx) or lost bytes (rx) */
+    enum health_kind kind;
+    uint64_t amount; /* starved frames (tx), lost bytes (rx), dropped frames (bridge) */
+    uint64_t gaps;   /* bridge: frames of silence sent in short gaps */
+    uint32_t secs;   /* bridge: the window they were counted over */
 };
 
 /* Once per second: per-window deltas per slot, at most one warning per
@@ -908,12 +975,31 @@ static void health_tick(void *arg)
         if (!slot->call_handle)
             continue;
 
+        /* A bridged call whose audio slipped: at most one warning a
+         * window, with what the window held. */
+        if (re_atomic_rlx(&slot->bridge_to) && ++slot->br_window >= g_bridge_warn_secs) {
+            uint64_t gaps = slot->br_gaps - slot->prev_br_gaps;
+
+            d = slot->br_dropped - slot->prev_br_dropped;
+            slot->prev_br_dropped = slot->br_dropped;
+            slot->prev_br_gaps = slot->br_gaps;
+            if (d + gaps >= BP_BRIDGE_WARN_MIN && n < RE_ARRAY_SIZE(warns)) {
+                warns[n].call_handle = slot->call_handle;
+                warns[n].kind = HEALTH_BRIDGE;
+                warns[n].amount = d;
+                warns[n].gaps = gaps;
+                warns[n].secs = slot->br_window;
+                n++;
+            }
+            slot->br_window = 0;
+        }
+
         if (slot->tx) {
             d = slot->tx_starved_frames - slot->prev_tx_starved;
             slot->prev_tx_starved = slot->tx_starved_frames;
             if (d >= BP_AUDIO_TX_STARVED_MIN && n < RE_ARRAY_SIZE(warns)) {
                 warns[n].call_handle = slot->call_handle;
-                warns[n].tx = true;
+                warns[n].kind = HEALTH_TX;
                 warns[n].amount = d;
                 n++;
             }
@@ -926,7 +1012,7 @@ static void health_tick(void *arg)
             slot->prev_rx_discarded = slot->rx_discarded;
             if (d && slot->rx_armed && n < RE_ARRAY_SIZE(warns)) {
                 warns[n].call_handle = slot->call_handle;
-                warns[n].tx = false;
+                warns[n].kind = HEALTH_RX;
                 warns[n].amount = d;
                 n++;
             }
@@ -935,10 +1021,17 @@ static void health_tick(void *arg)
     bp_mtx_unlock(&g_audio_lock);
 
     for (i = 0; i < n; i++) {
-        char json[256];
+        char json[384];
 
         /* Static ASCII text plus numbers: JSON-safe without escaping. */
-        if (warns[i].tx)
+        if (warns[i].kind == HEALTH_BRIDGE)
+            re_snprintf(json, sizeof(json),
+                        "{\"call\":%u,\"text\":\"bridge: audio slipped between the two calls "
+                        "(%llu frame(s) dropped, %llu frame(s) of silence inserted in the last "
+                        "%u s): their far ends' clocks differ, or audio arrives in bursts\"}",
+                        warns[i].call_handle, (unsigned long long)warns[i].amount,
+                        (unsigned long long)warns[i].gaps, warns[i].secs);
+        else if (warns[i].kind == HEALTH_TX)
             re_snprintf(json, sizeof(json),
                         "{\"call\":%u,\"text\":\"transmit: application is not feeding "
                         "audio fast enough (%llu frame(s) ran short in the last second)\"}",
@@ -971,6 +1064,7 @@ int bp_aumem_register(void)
 
     call_once(&g_audio_lock_once, audio_lock_init);
     bp_mtx_lock(&g_audio_lock);
+    g_bridge_warn_secs = BP_BRIDGE_WARN_SECS;
     g_audio_open = true;
     bp_mtx_unlock(&g_audio_lock);
 
@@ -994,6 +1088,13 @@ void bp_aumem_unregister(void)
     aufilt_unregister(&g_aufilt);
     g_ausrc = mem_deref(g_ausrc);
     g_auplay = mem_deref(g_auplay);
+}
+
+static void bridge_counters_reset(struct bp_audio_slot *slot)
+{
+    slot->br_frames = slot->br_dropped = slot->br_unsent = slot->br_gaps = 0;
+    slot->prev_br_dropped = slot->prev_br_gaps = 0;
+    slot->br_window = 0;
 }
 
 /* Whether audio at one rate and channel count can be carried to another:
@@ -1030,14 +1131,34 @@ int bp_audio_bridge(uint32_t a, uint32_t b)
                !bridge_converts(sb->rx_srate, sb->rx_ch, sa->tx_srate, sa->tx_ch)) {
         err = ENOTSUP;
     } else {
-        sa->br_frames = sa->br_dropped = 0;
-        sb->br_frames = sb->br_dropped = 0;
+        bridge_counters_reset(sa);
+        bridge_counters_reset(sb);
         /* What Python had queued is not the other person's to hear. */
         re_atomic_rlx_set(&sa->tx_flush_req, true);
         re_atomic_rlx_set(&sb->tx_flush_req, true);
         re_atomic_rlx_set(&sa->bridge_to, b);
         re_atomic_rlx_set(&sb->bridge_to, a);
     }
+    bp_mtx_unlock(&g_audio_lock);
+    return err;
+}
+
+/* Test only: skew `call`'s transmit clock, and set how often a slipping
+ * bridge is warned about (0 leaves it). */
+int bp_audio_test_bridge(uint32_t call, int32_t tx_skew_ppm, uint32_t warn_secs)
+{
+    struct bp_audio_slot *slot;
+    int err = 0;
+
+    call_once(&g_audio_lock_once, audio_lock_init);
+    bp_mtx_lock(&g_audio_lock);
+    slot = slot_find(call);
+    if (slot)
+        re_atomic_rlx_set(&slot->test_tx_skew_ppm, tx_skew_ppm);
+    else
+        err = ENOENT;
+    if (warn_secs)
+        g_bridge_warn_secs = warn_secs;
     bp_mtx_unlock(&g_audio_lock);
     return err;
 }

@@ -270,6 +270,13 @@ await first.bridge(second)
 first.on_dtmf(lambda digit: asyncio.ensure_future(second.send_dtmf(digit.digit)))  # digits are not audio
 ```
 
+The two far ends keep their own clocks, and no two clocks agree exactly. When one side
+delivers audio a little faster than the other call sends it, the bridge drops a frame now and
+then; when it is slower, the bridge sends a frame of silence. A slip is one frame (20 ms as a
+rule) and, with ordinary equipment, minutes apart. `call.audio.stats()` counts them
+(`bridge_dropped_frames`, `bridge_gap_frames`), and `call.on_audio_warning` reports a bridge
+in which three frames or more slipped within a minute.
+
 ## Transfers and hold
 
 Hold/resume (`call.hold()`, with the far end's hold state in `call.remote_on_hold`), blind

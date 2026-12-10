@@ -20,8 +20,14 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   and `CallAudio.write()` raises `AudioBridged`. A bridge survives a hold and
   ends by itself when either call closes. Two calls whose sample rates are
   not a whole multiple of each other (44.1 kHz with 8, 16 or 48 kHz) are
-  refused with `BridgeError`. `AudioStats` counts the frames carried and
-  dropped. DTMF digits are not carried; forward them with
+  refused with `BridgeError`. The two far ends' clocks never agree exactly,
+  so a bridge slips a frame now and then: it drops one when a side delivers
+  audio faster than the other call sends it, and sends a frame of silence
+  when it is slower. `AudioStats` counts the frames carried
+  (`bridge_frames`) and the slips (`bridge_dropped_frames`,
+  `bridge_gap_frames`), and `Call.on_audio_warning` reports, at most once a
+  minute, a bridge in which three frames or more slipped
+  (`AudioWarning.direction == "bridge"`). DTMF digits are not carried; forward them with
   `on_dtmf` and `send_dtmf`.
 - A display name for the calls this side places: `Account(display_name=...)`
   for every call of an account, `UserAgent.dial(uri, display_name=...)` for

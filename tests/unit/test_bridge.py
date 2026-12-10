@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-pytest.importorskip("baresip._native")
+native = pytest.importorskip("baresip._native")
 
 from pcm_helpers import drain, heard
 
@@ -323,3 +323,91 @@ async def test_a_closed_call_cannot_be_bridged(legs):
 
     with pytest.raises(StaleHandleError):
         await calls.first.bridge(calls.second)
+
+
+async def skew(call, ppm: int, warn_secs: int = 2) -> None:
+    """Run ``call``'s transmit clock fast by ``ppm`` (slow when negative), as
+    a far end with another clock would, and warn about slips every
+    ``warn_secs`` in place of every minute."""
+    ev, _ = await call._runtime.cmd(
+        native.lib.BP_CMD_TEST_BRIDGE, args=f"{call.handle} {ppm} {warn_secs}"
+    )
+    assert ev == native.lib.BP_EV_DONE
+
+
+def bridge_warnings(call) -> list:
+    got: list = []
+    call.on_audio_warning(lambda w: got.append(w) if w.direction == "bridge" else None)
+    return got
+
+
+async def test_a_bridge_between_equal_clocks_does_not_slip(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    await skew(calls.second, 0)
+    warned = bridge_warnings(calls.first) + bridge_warnings(calls.second)
+    await heard(calls.caller, calls.target, 440, seconds=0.5)  # the rings settle
+    before = [c.audio.stats() for c in (calls.first, calls.second)]
+
+    await heard(calls.caller, calls.target, 440, seconds=4.0)
+
+    for call, was in zip((calls.first, calls.second), before, strict=True):
+        now = call.audio.stats()
+        assert now.bridge_dropped_frames == was.bridge_dropped_frames
+        # A tick that comes a moment early finds nothing: a frame now and
+        # then, which is not a slip and is not warned about.
+        assert now.bridge_gap_frames - was.bridge_gap_frames <= 2
+    assert not warned
+
+
+async def test_a_call_that_sends_slower_than_the_other_delivers_drops_frames(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    warned = bridge_warnings(calls.first)
+    await skew(calls.second, -50_000)  # the bot sends to the target 5% slow
+
+    _, share = await heard(calls.caller, calls.target, 440, seconds=6.0)
+
+    stats = calls.first.audio.stats()
+    assert stats.bridge_dropped_frames >= 3, "no frame was dropped for the slower call"
+    assert share > HEARD, "the audio between the slips is damaged"
+    assert warned and "frame(s) dropped" in warned[0].message
+    # The buffer between the calls stays at its limit: delay does not build up.
+    info = calls.second.audio.info()
+    limit = info.tx_sample_rate * info.tx_channels * 2 * 120 // 1000
+    assert calls.second.audio.stats().tx_buffered <= limit + info.tx_sample_rate // 25 * 2
+
+
+async def test_a_call_that_sends_faster_than_the_other_delivers_fills_gaps(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    warned = bridge_warnings(calls.second)
+    await skew(calls.second, 50_000)  # the bot sends to the target 5% fast
+
+    _, share = await heard(calls.caller, calls.target, 440, seconds=4.0)
+
+    stats = calls.second.audio.stats()
+    assert stats.bridge_gap_frames >= 3, "no gap was counted for the faster call"
+    assert calls.first.audio.stats().bridge_dropped_frames == 0
+    assert share > HEARD, "the audio between the slips is damaged"
+    assert warned and "silence inserted" in warned[0].message
+
+
+async def test_a_hold_is_not_counted_as_a_slip(legs):
+    calls = await legs()
+    await calls.first.bridge(calls.second)
+    await skew(calls.second, 0)
+    warned = bridge_warnings(calls.first) + bridge_warnings(calls.second)
+    await heard(calls.caller, calls.target, 440, seconds=0.5)
+
+    await calls.caller.hold()
+    await asyncio.sleep(2.5)
+    await calls.caller.resume()
+    await asyncio.sleep(1.0)
+    await heard(calls.caller, calls.target, 440, seconds=1.0)
+
+    for call in (calls.first, calls.second):
+        stats = call.audio.stats()
+        assert stats.bridge_dropped_frames == 0
+        assert stats.bridge_gap_frames <= 3  # at most the edge of the hold
+    assert not warned or all("0 frame(s) dropped" in w.message for w in warned)

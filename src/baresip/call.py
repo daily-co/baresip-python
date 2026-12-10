@@ -835,6 +835,16 @@ class Call:
         not carried: forward them with :meth:`on_dtmf` and
         :meth:`send_dtmf`.
 
+        The two far ends keep their own clocks, which never agree
+        exactly. When one delivers audio a little faster than the other
+        call sends it, the bridge drops a frame now and then; when it is
+        slower, the bridge sends a frame of silence. Each slip is one
+        frame, 20 ms as a rule, and with ordinary equipment they are
+        minutes apart. :class:`~baresip.audio.AudioStats` counts them
+        (``bridge_dropped_frames``, ``bridge_gap_frames``), and
+        :meth:`on_audio_warning` reports a bridge in which three frames or
+        more slipped within a minute, at most once a minute.
+
         The bridge survives a hold or a renegotiation on either call; a
         held call's far end hears silence. It ends with :meth:`unbridge`,
         or by itself when either call closes; the other call stays up, and
@@ -1424,8 +1434,10 @@ class Call:
         application is not feeding fast enough — being silent on purpose
         never warns), or received audio was lost after the application
         had started reading (never reading at all is equally deliberate,
-        and warns no more than never writing does). The counters behind
-        the warnings are available any time from ``call.audio.stats()``.
+        and warns no more than never writing does). A bridged call
+        (:meth:`bridge`) warns at most once a minute, when three frames or
+        more of its audio slipped against the other call's in that minute. The counters behind the warnings are
+        available any time from ``call.audio.stats()``.
 
         Args:
             callback: Called with an :class:`~baresip.audio.AudioWarning`.
@@ -1434,7 +1446,9 @@ class Call:
 
         def adapter(event: StackEvent) -> None:
             if event.event is Event.AUDIO_WARNING and event.text:
-                direction = "tx" if event.text.startswith("transmit") else "rx"
+                direction = {"transmit": "tx", "bridge": "bridge"}.get(
+                    event.text.partition(":")[0], "rx"
+                )
                 callback(AudioWarning(direction=direction, message=event.text))
 
         self._warning_adapters[callback] = adapter

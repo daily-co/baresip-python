@@ -2117,6 +2117,19 @@ static void cmd_handler(int id, void *data, void *arg)
     /* The leak detector's ground truth: slots are freed C-side when their
      * object closes, so a nonzero count once everything has closed is a
      * real leak, not a consumer that missed an event. */
+    case BP_CMD_TEST_BRIDGE: {
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        long ppm = end ? strtol(end, &end, 10) : 0;
+        unsigned long secs = end ? strtoul(end, NULL, 10) : 0;
+
+        if (bp_audio_test_bridge(h, (int32_t)ppm, (uint32_t)secs))
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+        else
+            bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
     case BP_CMD_TEST_HANDLE_COUNT: {
         uint32_t n[4] = {0, 0, 0, 0};
         char json[64];

@@ -169,6 +169,8 @@ async def test_a_long_bridge_through_the_switch_keeps_carrying_audio():
         # every ten seconds or so, on this bench; one hour dropped 276
         # frames of 180,000 one way and 6 the other.
         assert max(dropped) <= max(carried) * 0.005, f"dropped {dropped} of {carried}"
+        gaps = [c.audio.stats().bridge_gap_frames for c in (first, second)]
+        assert max(gaps) <= max(carried) * 0.005, f"gaps {gaps} of {carried}"
     finally:
         await asyncio.to_thread(fs_cli, "hupall NORMAL_CLEARING")
         await runtime.close()

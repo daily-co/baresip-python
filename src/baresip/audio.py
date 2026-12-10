@@ -101,9 +101,19 @@ class AudioStats:
         bridge_frames: Frames this call carried to the call it is bridged
             with (:meth:`Call.bridge <baresip.call.Call.bridge>`), since
             the bridge began.
-        bridge_dropped_frames: Frames the other call could not take: its
-            audio was being renegotiated, or its buffer was more than
-            120 ms deep.
+        bridge_dropped_frames: Frames this call received and the bridge
+            dropped, because the other call's buffer was more than 120 ms
+            deep: this call's far end delivers audio faster than the other
+            call sends it.
+        bridge_gap_frames: Frames of silence this call sent in a gap of
+            60 ms or less in the other call's audio: that audio came late.
+            This and ``bridge_dropped_frames`` are the two faces of a slip
+            (see :meth:`Call.bridge <baresip.call.Call.bridge>`); a long
+            silence, as when the other far end is on hold, counts in
+            neither.
+        bridge_unsent_frames: Frames this call received while the other
+            call had no audio stream to send them on: it was being
+            renegotiated, as at a hold.
     """
 
     tx_silence_frames: int
@@ -118,6 +128,8 @@ class AudioStats:
     rx_high_water: int
     bridge_frames: int = 0
     bridge_dropped_frames: int = 0
+    bridge_unsent_frames: int = 0
+    bridge_gap_frames: int = 0
 
 
 @dataclass(frozen=True)
@@ -126,9 +138,11 @@ class AudioWarning:
 
     Parameters:
         direction: ``"tx"`` — the application is not feeding audio fast
-            enough — or ``"rx"`` — it is not reading fast enough.
+            enough; ``"rx"`` — it is not reading fast enough; or
+            ``"bridge"`` — audio slipped between two bridged calls.
         message: The full human-readable description, including how much
-            audio was affected in the sampled second.
+            audio was affected in the sampled second (the last minute for
+            a bridge).
     """
 
     direction: str
@@ -215,6 +229,8 @@ class CallAudio:
             rx_high_water=st.rx_high_water,
             bridge_frames=st.bridge_frames,
             bridge_dropped_frames=st.bridge_dropped,
+            bridge_unsent_frames=st.bridge_unsent,
+            bridge_gap_frames=st.bridge_gaps,
         )
 
     def write(self, pcm) -> int:
