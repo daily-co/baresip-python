@@ -4,6 +4,87 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [0.8.0] - 2026-12-11
+
+### Upgrading from 0.7.1
+
+No call, account or configuration code has to change. What to check:
+
+1. **`AudioWarning.direction` has a third value, `"bridge"`.** Code that
+   treats every warning that is not `"tx"` as `"rx"` should name the
+   direction it means. Only a bridged call sends it.
+2. **An empty `Account.audio_codecs` is a fixed list.** It offers PCMU, PCMA,
+   G.722 and Opus, in that order, which is what it offered before. It no
+   longer follows the codecs the build has, so it does not offer L16.
+3. **`AudioStats` has four new fields**, all zero for a call that is not
+   bridged.
+
+What this release does not do is listed under "Known issues" below.
+
+### Added
+
+- **Bridging two calls.** `Call.bridge(other)` connects the audio of two
+  established calls, so each far end hears the other; `Call.unbridge()` ends
+  it, and `Call.bridged_with` names the other call.
+  - The audio is carried inside the native layer, with no Python in its
+    path. The two calls may differ in codec, sample rate, packet length and
+    encryption. A bridge adds 20 to 60 ms of delay.
+  - While bridged the application hears nothing on either call, and
+    `CallAudio.write()` and `CallAudio.flush_tx()` raise `AudioBridged`.
+    Audio written and not yet sent is discarded when the bridge begins.
+  - A bridge survives a hold and a change of codec on either call. It ends
+    by itself when either call closes; the other call stays up, and its
+    audio is the application's again.
+  - Both calls must be established and not bridged already, and their
+    sample rates a whole multiple of each other (44.1 kHz bridges only with
+    44.1 kHz); otherwise `bridge()` raises `BridgeError`.
+  - DTMF digits are not audio and are not carried. Forward them with
+    `on_dtmf` and `send_dtmf`.
+- **Slips in a bridge are counted and reported.** The two far ends keep
+  their own clocks, which never agree exactly. When one delivers audio
+  faster than the other call sends it, the bridge drops a frame; when it is
+  slower, or a packet is lost or late, the bridge sends a frame of silence.
+  `AudioStats` counts the frames carried (`bridge_frames`), dropped
+  (`bridge_dropped_frames`) and filled with silence (`bridge_gap_frames`),
+  and those that arrived while the other call was renegotiating
+  (`bridge_unsent_frames`). `Call.on_audio_warning` reports, at most once a
+  minute, a bridge in which three frames or more slipped.
+- **A display name for the calls this side places.**
+  `Account(display_name=...)` names every call of an account, and
+  `UserAgent.dial(uri, display_name=...)` names one. It is the name in the
+  From header; the address stays the account's. A name is at most 70 UTF-16
+  units and holds no double quote, backslash or control character.
+- **Uncompressed audio, L16** (RFC 3551), at 8, 16, 32, 44.1 and 48 kHz, mono
+  or stereo. An account offers it only when `audio_codecs` names it with its
+  rate and channels, such as `"L16/48000/1"`; a bare `"L16"` is refused.
+
+### Changed
+
+- An empty `Account.audio_codecs` offers PCMU, PCMA, G.722 and Opus, in that
+  order. It used to mean every codec the build has, which was the same four;
+  spelled out, a codec added to the build is never offered unasked.
+
+### Known issues
+
+- **A bridge slips a frame when the two calls' clocks differ.** A slip is one
+  frame, 20 ms as a rule. With ordinary equipment slips are minutes apart.
+  On the test bench, whose switch runs about 0.2% off the host's clock, one
+  hour of a bridged call dropped 276 frames of 180,000 in one direction and
+  6 in the other.
+- **A bridge has no cushion against jitter.** Its buffer between the two
+  calls is one frame deep, so that it adds little delay; a packet that is
+  lost or too late is a gap. With 40 ms of delay, 20 ms of jitter and 2% of
+  loss the audio stayed clean, with about 2% of frames filled with silence.
+  With 100 ms, 50 ms and 5% it broke, and sooner than on a single call.
+  Neither was measured over a real network.
+- A bridged call that also carries video is untested; video is not bridged.
+- **L16 at 44.1 and 48 kHz always uses 10 ms frames**; an account's `ptime`
+  does not change that. A call with 10 ms frames, on any codec, loses audio
+  on a host whose timers cannot keep a 10 ms pace: on one such host a
+  10 ms sleep took 14 to 18 ms, and half the packets of the call were sent.
+  Linux servers and ordinary Macs keep the pace.
+- The known issues of 0.7.1 stand.
+
 ## [0.7.1] - 2026-12-08
 
 ### Upgrading from 0.7.0

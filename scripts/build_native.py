@@ -54,6 +54,7 @@ DEFAULT_MODULES: tuple[str, ...] = (
     "g711",
     "libg722",
     "opus",
+    "l16",
     "vp8",
     "srtp",
     "dtls_srtp",
@@ -368,6 +369,14 @@ def build(
     openssl = _openssl_root()
     if openssl:
         common.append(f"-DOPENSSL_ROOT_DIR={openssl}")
+    # For a ThreadSanitizer build on Linux. The stack starts its threads with
+    # C11's thrd_create where the platform has it, and glibc's thrd_create
+    # reaches pthread_create by an internal call that the sanitizer cannot
+    # see; a thread it does not know crashes at its first watched access.
+    # Telling the stack that C11 threads are absent makes it start them with
+    # pthread_create itself, as it does on macOS.
+    if os.environ.get("BP_PTHREAD_THREADS"):
+        common += ["-DHAVE_THREADS_H=OFF", "-DHAVE_THREADS_FUN=OFF"]
 
     # --- libre ---
     re_build = re_src / "build"

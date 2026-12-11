@@ -83,6 +83,7 @@ ffi.cdef("""
 #define BP_CMD_SET_RTP_TIMEOUT ...
 #define BP_CMD_CALL_SET_RTP_TIMEOUT ...
 #define BP_CMD_CALL_SET_CLOSE_HEADERS ...
+#define BP_CMD_CALL_BRIDGE ...
 
 #define BP_CMD_TEST_EMIT ...
 #define BP_CMD_TEST_ESCAPE ...
@@ -92,6 +93,7 @@ ffi.cdef("""
 #define BP_CMD_TEST_HANDLE_COUNT ...
 #define BP_CMD_TEST_VIDEO_SLOT ...
 #define BP_CMD_TEST_VIDEO_LOOP ...
+#define BP_CMD_TEST_BRIDGE ...
 
 #define BP_EV_PONG ...
 #define BP_EV_DONE ...
@@ -172,6 +174,10 @@ struct bp_audio_stats {
     uint64_t tx_flushed;
     uint64_t rx_dropped;
     uint64_t rx_discarded;
+    uint64_t bridge_frames;
+    uint64_t bridge_dropped;
+    uint64_t bridge_unsent;
+    uint64_t bridge_gaps;
 };
 
 int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out);
@@ -282,6 +288,14 @@ if _sanitize:
         "-g",
     ]
     _extra_link_args += [f"-fsanitize={_sanitize}"]
+
+# A stack built with BP_PTHREAD_THREADS (see scripts/build_native.py) has
+# its own thrd_create and the rest of the C11 thread functions, on top of
+# pthreads. The C library has functions of the same names, and a loaded
+# extension's calls would find those first; binding the extension's symbols
+# to itself keeps its calls on the stack's own.
+if os.environ.get("BP_PTHREAD_THREADS") and platform.system() == "Linux":
+    _extra_link_args += ["-Wl,-Bsymbolic"]
 
 ffi.set_source(
     "baresip._native",

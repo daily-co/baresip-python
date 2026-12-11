@@ -33,6 +33,7 @@ from baresip.audio import AudioWarning, CallAudio
 from baresip.config import RTP_TIMEOUT_MAX
 from baresip.errors import (
     BaresipError,
+    BridgeError,
     CallFailed,
     CallTimeout,
     StaleHandleError,
@@ -437,6 +438,7 @@ class Call:
         self._close_reason: str | None = None
         self._close_cause: CloseCause | None = None
         self._ended_locally = False
+        self._bridged_with: Call | None = None
         self._audio: CallAudio | None = None
         self._video: CallVideo | None = None
         self._listeners: list = []
@@ -621,6 +623,10 @@ class Call:
             )
             self._state = CallState.CLOSED
             self._close_reason = event.text
+            # A bridge ends with either of its calls.
+            if self._bridged_with is not None:
+                self._bridged_with._bridged_with = None
+                self._bridged_with = None
             if event.stats:
                 self._final_stats = CallStats._from_payload(event.stats)
                 self._log_final_stats()
@@ -814,6 +820,90 @@ class Call:
         if payload is not None and json.loads(payload).get("error") == "headers_too_long":
             self._ended_locally = False  # refused: the call lives on
             raise ValueError(f"headers must fit in {lib.BP_CLOSE_HEADERS_MAX} bytes")
+
+    async def bridge(self, other: "Call") -> None:
+        """Bridge this call's audio with another call's.
+
+        Each far end then hears the other, whatever codecs, sample rates
+        and encryption the two calls use; the audio is carried inside the
+        native layer. The application neither hears nor sends on either
+        call meanwhile: :meth:`CallAudio.read <baresip.audio.CallAudio.read>`
+        returns nothing, :meth:`CallAudio.write
+        <baresip.audio.CallAudio.write>` raises
+        :class:`~baresip.errors.AudioBridged`, and audio already written
+        and not yet sent is discarded. DTMF digits are not audio and are
+        not carried: forward them with :meth:`on_dtmf` and
+        :meth:`send_dtmf`.
+
+        The two far ends keep their own clocks, which never agree
+        exactly. When one delivers audio a little faster than the other
+        call sends it, the bridge drops a frame now and then; when it is
+        slower, the bridge sends a frame of silence. Each slip is one
+        frame, 20 ms as a rule, and with ordinary equipment they are
+        minutes apart. :class:`~baresip.audio.AudioStats` counts them
+        (``bridge_dropped_frames``, ``bridge_gap_frames``), and
+        :meth:`on_audio_warning` reports a bridge in which three frames or
+        more slipped within a minute, at most once a minute.
+
+        The bridge survives a hold or a renegotiation on either call; a
+        held call's far end hears silence. It ends with :meth:`unbridge`,
+        or by itself when either call closes; the other call stays up, and
+        its audio is the application's again.
+
+        Args:
+            other: The call to bridge with. Both calls must be established.
+
+        Raises:
+            ValueError: ``other`` is this call.
+            BridgeError: a call is not established or its audio has not
+                started, either call is bridged already, or the two calls'
+                sample rates are not a whole multiple of each other (44.1
+                kHz with 8, 16 or 48 kHz).
+            StaleHandleError: a call is already gone.
+        """
+        if other is self:
+            raise ValueError("a call cannot be bridged with itself")
+        ev, payload = await self._runtime.cmd(
+            lib.BP_CMD_CALL_BRIDGE, args=f"{self._handle} {other._handle}"
+        )
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+        error = json.loads(payload).get("error") if payload is not None else None
+        if error:
+            raise BridgeError(
+                {
+                    "not_established": "both calls must be established to be bridged",
+                    "no_audio": "a call's audio has not started",
+                    "already_bridged": "a call is already bridged",
+                    "no_conversion": (
+                        "the two calls' sample rates cannot be converted: "
+                        "one must be a whole multiple of the other"
+                    ),
+                    "same_call": "a call cannot be bridged with itself",
+                }.get(error, error)
+            )
+        self._bridged_with = other
+        other._bridged_with = self
+
+    async def unbridge(self) -> None:
+        """End the bridge this call is in; nothing happens when it is in none.
+
+        Both calls stay up, and their audio is the application's again.
+
+        Raises:
+            StaleHandleError: the call is already gone.
+        """
+        ev, _ = await self._runtime.cmd(lib.BP_CMD_CALL_BRIDGE, args=f"{self._handle} 0")
+        if ev == lib.BP_EV_STALE_HANDLE:
+            raise StaleHandleError("call no longer exists")
+        if self._bridged_with is not None:
+            self._bridged_with._bridged_with = None
+            self._bridged_with = None
+
+    @property
+    def bridged_with(self) -> "Call | None":
+        """The call this one is bridged with (:meth:`bridge`), or None."""
+        return self._bridged_with
 
     async def set_rtp_timeout(self, seconds: int) -> None:
         """Give this call its own no-audio timeout.
@@ -1344,8 +1434,10 @@ class Call:
         application is not feeding fast enough — being silent on purpose
         never warns), or received audio was lost after the application
         had started reading (never reading at all is equally deliberate,
-        and warns no more than never writing does). The counters behind
-        the warnings are available any time from ``call.audio.stats()``.
+        and warns no more than never writing does). A bridged call
+        (:meth:`bridge`) warns at most once a minute, when three frames or
+        more of its audio slipped against the other call's in that minute. The counters behind the warnings are
+        available any time from ``call.audio.stats()``.
 
         Args:
             callback: Called with an :class:`~baresip.audio.AudioWarning`.
@@ -1354,7 +1446,9 @@ class Call:
 
         def adapter(event: StackEvent) -> None:
             if event.event is Event.AUDIO_WARNING and event.text:
-                direction = "tx" if event.text.startswith("transmit") else "rx"
+                direction = {"transmit": "tx", "bridge": "bridge"}.get(
+                    event.text.partition(":")[0], "rx"
+                )
                 callback(AudioWarning(direction=direction, message=event.text))
 
         self._warning_adapters[callback] = adapter

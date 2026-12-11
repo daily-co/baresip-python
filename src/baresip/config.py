@@ -110,9 +110,44 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
 # nothing and the codec was dropped with a warning.
 _BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
 
+# What an empty ``audio_codecs`` offers, in this order. Spelled out, so a
+# codec added to the build is never offered unless an account names it.
+_DEFAULT_OFFER = ("pcmu", "pcma", "g722", "opus")
+
 # The longest no-audio timeout, in seconds: the stack counts it in
 # milliseconds in 32 bits.
 RTP_TIMEOUT_MAX = 0xFFFFFFFF // 1000
+
+
+# A display name: at most this many UTF-16 units (one emoji counts as two),
+# and none of the characters that would end the quoted name in the From
+# header or start a new header. The same rules as Daily's caller name.
+_DISPLAY_NAME_MAX = 70
+_DISPLAY_NAME_FORBIDDEN = re.compile(r'["\\\x00-\x1f\x7f]')
+
+
+def checked_display_name(name) -> str:
+    """Return ``name`` if it can be a From display name.
+
+    Raises:
+        TypeError: ``name`` is not a string.
+        ValueError: it is empty, longer than 70 UTF-16 units, or holds a
+            double quote, a backslash, a control character or an unpaired
+            surrogate.
+    """
+    if not isinstance(name, str):
+        raise TypeError(f"display_name must be a str, got {name!r}")
+    if not name:
+        raise ValueError("display_name must not be empty")
+    try:
+        units = len(name.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        raise ValueError("display_name must not contain unpaired surrogate characters") from None
+    if units > _DISPLAY_NAME_MAX:
+        raise ValueError(f"display_name length must be at most {_DISPLAY_NAME_MAX}")
+    if _DISPLAY_NAME_FORBIDDEN.search(name):
+        raise ValueError("display_name must not contain quotes, backslashes or control characters")
+    return name
 
 
 def _codec_spec(name: str) -> str:
@@ -141,14 +176,23 @@ class Account:
             ``register()`` refuses instead of pretending.
         transport: SIP transport toward the domain.
         audio_codecs: Codec preference order, by stack codec name. An empty
-            tuple offers every loaded codec. A name is either bare
-            (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
+            tuple offers PCMU, PCMA, G.722 and Opus, in that order. A name
+            is either bare (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
             ``name/srate/channels`` spec (``"opus/48000/2"``). A bare
             ``"opus"`` or ``"g722"`` stands for the rate and channels the
             bundled codec has; any other bare name implies 8 kHz mono. A
             spec that matches nothing is skipped with a native warning.
+            Uncompressed audio (L16, RFC 3551) is offered only when named
+            here, with its rate and channels: ``"L16/48000/1"``. The rates
+            are 8000, 16000, 32000, 44100 and 48000, mono or stereo.
         dtmf_mode: How DTMF is sent: RTP telephone-events ("rtpevent"),
             SIP INFO ("info"), or per-call automatic selection ("auto").
+        display_name: The name shown beside the address in the From header
+            of the calls this account places, or None for no name. At most
+            70 UTF-16 units (one emoji counts as two), with no double
+            quote, backslash or control character.
+            :meth:`UserAgent.dial <baresip.ua.UserAgent.dial>` takes a name
+            for one call.
         media_encryption: Whether call audio and video are encrypted.
 
             - ``"none"``: calls placed are unencrypted. Calls received
@@ -196,6 +240,7 @@ class Account:
     auth_user: str | None = None
     extra_params: tuple[str, ...] = ()
     media_encryption: Literal["none", "srtp"] = MEDIA_ENCRYPTION_NONE
+    display_name: str | None = None
 
     def __post_init__(self):
         if not self.user:
@@ -222,6 +267,12 @@ class Account:
             if not codec:
                 raise ValueError("audio_codecs must not contain an empty name")
             _reject_chars("audio_codecs", codec, ',;"')
+            if codec.lower() == "l16":
+                raise ValueError(
+                    'audio_codecs: "L16" needs its rate and channels, such as "L16/48000/1"'
+                )
+        if self.display_name is not None:
+            checked_display_name(self.display_name)
         if self.dtmf_mode not in _DTMF_MODES:
             raise ValueError(f"dtmf_mode must be one of {_DTMF_MODES}, got {self.dtmf_mode!r}")
         if self.media_encryption not in _MEDIA_ENCRYPTIONS:
@@ -252,8 +303,8 @@ class Account:
             params.append(f"auth_user={self.auth_user}")
         params.append(f"regint={self.reg_interval}")
         params.append("answermode=manual")
-        if self.audio_codecs:
-            params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in self.audio_codecs))
+        codecs = self.audio_codecs or _DEFAULT_OFFER
+        params.append("audio_codecs=" + ",".join(_codec_spec(c) for c in codecs))
         params.append(f"dtmfmode={self.dtmf_mode}")
         if self.registrar is not None:
             uri = self.registrar
@@ -263,7 +314,10 @@ class Account:
         if self.requires_srtp:
             params.append(f"mediaenc={_STACK_SRTP_MODE}")
         params.extend(self.extra_params)
-        return f"<sip:{self.user}@{self.domain};transport={self.transport}>;" + ";".join(params)
+        name = f'"{self.display_name}" ' if self.display_name is not None else ""
+        return f"{name}<sip:{self.user}@{self.domain};transport={self.transport}>;" + ";".join(
+            params
+        )
 
     @property
     def raw_media_encryption(self) -> bool:
@@ -282,7 +336,8 @@ class Account:
             f"password={password!r}, registrar={self.registrar!r}, "
             f"reg_interval={self.reg_interval!r}, transport={self.transport!r}, "
             f"audio_codecs={self.audio_codecs!r}, dtmf_mode={self.dtmf_mode!r}, "
-            f"media_encryption={self.media_encryption!r}, auth_user={self.auth_user!r})"
+            f"media_encryption={self.media_encryption!r}, auth_user={self.auth_user!r}, "
+            f"display_name={self.display_name!r})"
         )
 
 

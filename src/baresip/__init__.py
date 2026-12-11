@@ -19,9 +19,11 @@ import logging
 
 from baresip.config import Account, Config
 from baresip.errors import (
+    AudioBridged,
     AudioNotActive,
     AudioRestarted,
     BaresipError,
+    BridgeError,
     CallBusy,
     CallDeclined,
     CallFailed,
@@ -46,7 +48,7 @@ from baresip.stats import CallStats
 # the application configures handlers.
 logging.getLogger("baresip").addHandler(logging.NullHandler())
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 
 # Names that pull in the native extension are resolved lazily (PEP 562), so
 # that `import baresip` — and with it the version lookup done by build
@@ -81,12 +83,14 @@ def __getattr__(name: str):
 # implementations land.
 __all__: list[str] = [
     "Account",
+    "AudioBridged",
     "AudioInfo",
     "AudioNotActive",
     "AudioRestarted",
     "AudioStats",
     "AudioWarning",
     "BaresipError",
+    "BridgeError",
     "Call",
     "CallAudio",
     "CallBusy",

@@ -4,7 +4,7 @@ Python bindings for the [baresip](https://github.com/baresip/baresip) SIP stack 
 embeddable SIP user agent for Python applications: registration, inbound and outbound calls,
 programmatic PCM audio and VP8 video access, and DTMF, with an asyncio-native API.
 
-> Current release: `v0.7.1` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
+> Current release: `v0.8.0` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
 > version may break the API, and every break is called out in the CHANGELOG.
 
 ## What this is
@@ -150,6 +150,8 @@ card for the hardware drivers (`coreaudio` on macOS, `alsa` on Linux), nothing a
 ## Custom headers
 
 Outbound INVITEs take custom headers directly: `ua.dial(uri, headers={...})` (example 02).
+The name shown beside the caller's address is `Account(display_name=...)` for every call of an
+account, or `ua.dial(uri, display_name=...)` for one call; the address stays the account's.
 On the receiving side, `Config(expose_headers=[...])` allowlists header names whose values
 then ride along on call events.
 
@@ -250,6 +252,30 @@ Every INFO is answered `200 OK`, whether or not the application listens, so the 
 gets an error for an event the application ignores. DTMF sent as INFO is not reported
 here; it arrives through `call.on_dtmf` like any other digit. A body over 8 KiB is refused
 with `488`. Sending INFO is not available yet.
+
+## Bridging two calls
+
+`await call.bridge(other)` connects the audio of two established calls: each far end hears
+the other, across different codecs, sample rates and encryption, and the audio never leaves
+the native layer. The application hears and sends nothing on either call meanwhile.
+`call.unbridge()` ends it, and so does either call closing; the call that remains is the
+application's again. This is how a transfer is done on a far end that takes no transfer
+request: place the second call, bridge, and keep the process alive until one side hangs up.
+
+```python
+second = await ua.dial("sip:agent@example.com", display_name="Jane Doe")
+await second.wait_established()
+await first.bridge(second)
+
+first.on_dtmf(lambda digit: asyncio.ensure_future(second.send_dtmf(digit.digit)))  # digits are not audio
+```
+
+The two far ends keep their own clocks, and no two clocks agree exactly. When one side
+delivers audio a little faster than the other call sends it, the bridge drops a frame now and
+then; when it is slower, the bridge sends a frame of silence. A slip is one frame (20 ms as a
+rule) and, with ordinary equipment, minutes apart. `call.audio.stats()` counts them
+(`bridge_dropped_frames`, `bridge_gap_frames`), and `call.on_audio_warning` reports a bridge
+in which three frames or more slipped within a minute.
 
 ## Transfers and hold
 

@@ -33,8 +33,8 @@
  * the platform's hardware speaker/mic driver; loading it opens no device.
  */
 static const char *const bp_modules[] = {
-    "g711",      "libg722",   "opus",   "vp8",    "srtp",   "dtls_srtp", "ice",
-    "stun",      "turn",      "aufile", "ausine", "auconv", "auresamp",  "rtcpsummary",
+    "g711",      "libg722",   "opus",   "l16",    "vp8",    "srtp",     "dtls_srtp",   "ice",
+    "stun",      "turn",      "aufile", "ausine", "auconv", "auresamp", "rtcpsummary",
 #if defined(__APPLE__)
     "coreaudio", "avcapture",
 #elif defined(__linux__)
@@ -1328,6 +1328,47 @@ static void cmd_handler(int id, void *data, void *arg)
         break;
     }
 
+    case BP_CMD_CALL_BRIDGE: {
+        char *end = NULL;
+        uint32_t h1 = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        uint32_t h2 = end ? (uint32_t)strtoul(end, NULL, 10) : 0;
+        struct call *c1 = handle_lookup(h1, BP_OBJ_CALL);
+        struct call *c2 = h2 ? handle_lookup(h2, BP_OBJ_CALL) : NULL;
+        const char *error = NULL;
+
+        if (!c1 || (h2 && !c2)) {
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+            break;
+        }
+        if (!h2) {
+            (void)bp_audio_unbridge(h1);
+            bp_emit(BP_EV_DONE, msg->handle, NULL);
+            break;
+        }
+        if (c1 == c2) {
+            error = "{\"error\":\"same_call\"}";
+        } else if (call_state(c1) != CALL_STATE_ESTABLISHED ||
+                   call_state(c2) != CALL_STATE_ESTABLISHED) {
+            error = "{\"error\":\"not_established\"}";
+        } else {
+            switch (bp_audio_bridge(h1, h2)) {
+            case 0:
+                break;
+            case EBUSY:
+                error = "{\"error\":\"already_bridged\"}";
+                break;
+            case ENOTSUP:
+                error = "{\"error\":\"no_conversion\"}";
+                break;
+            default:
+                error = "{\"error\":\"no_audio\"}";
+                break;
+            }
+        }
+        bp_emit(BP_EV_DONE, msg->handle, error);
+        break;
+    }
+
     case BP_CMD_CALL_SET_CLOSE_HEADERS: {
         static char hdrs[BP_CLOSE_HEADERS_MAX]; /* re thread only */
         char *end = NULL;
@@ -1512,6 +1553,7 @@ static void cmd_handler(int id, void *data, void *arg)
             end++;
         char *uri = end;
         char *line = strchr(uri, '\n');
+        const char *dname = NULL;
         struct list hdrs;
 
         list_init(&hdrs);
@@ -1523,6 +1565,12 @@ static void cmd_handler(int id, void *data, void *arg)
 
             if (next)
                 *next++ = '\0';
+            /* "@name <text>": the From display name for this call alone. */
+            if (!strncmp(line, "@name ", 6)) {
+                dname = line + 6;
+                line = next;
+                continue;
+            }
             colon = strstr(line, ": ");
             if (colon) {
                 *colon = '\0';
@@ -1573,8 +1621,26 @@ static void cmd_handler(int id, void *data, void *arg)
         struct call *call = NULL;
         int saved_af;
         bool af_set = dial_af_set(ua, sa_isset(&dst, SA_ADDR), &saved_af);
+        /* The stack takes a call's display name from its account when it
+         * creates the call, and copies it. So a name for this call alone is
+         * set on the account for the length of the connect, on this thread,
+         * and nothing else sees it. */
+        char *account_name = NULL;
+        bool named = false;
+
+        if (dname) {
+            const char *current = account_display_name(ua_account(ua));
+
+            if (!current || !str_dup(&account_name, current))
+                named = !account_set_display_name(ua_account(ua), dname);
+        }
+
         int cerr = ua_connect_dir(ua, &call, NULL, uri, video ? VIDMODE_ON : VIDMODE_OFF,
                                   SDP_SENDRECV, vdir);
+
+        if (named)
+            (void)account_set_display_name(ua_account(ua), account_name);
+        mem_deref(account_name);
 
         if (af_set)
             (void)net_set_af(baresip_network(), saved_af);
@@ -2051,6 +2117,19 @@ static void cmd_handler(int id, void *data, void *arg)
     /* The leak detector's ground truth: slots are freed C-side when their
      * object closes, so a nonzero count once everything has closed is a
      * real leak, not a consumer that missed an event. */
+    case BP_CMD_TEST_BRIDGE: {
+        char *end = NULL;
+        uint32_t h = msg->json ? (uint32_t)strtoul(msg->json, &end, 10) : 0;
+        long ppm = end ? strtol(end, &end, 10) : 0;
+        unsigned long secs = end ? strtoul(end, NULL, 10) : 0;
+
+        if (bp_audio_test_bridge(h, (int32_t)ppm, (uint32_t)secs))
+            bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
+        else
+            bp_emit(BP_EV_DONE, msg->handle, NULL);
+        break;
+    }
+
     case BP_CMD_TEST_HANDLE_COUNT: {
         uint32_t n[4] = {0, 0, 0, 0};
         char json[64];

@@ -60,9 +60,16 @@ def test_aor_unset_auth_user_omits_the_parameter():
     assert "auth_user" not in aor
 
 
-def test_aor_empty_codecs_offer_everything_loaded():
+def test_aor_empty_codecs_offer_a_fixed_list():
+    # Spelled out, so a codec added to the build is never offered unasked.
     aor = Account(user="alice", domain="example.com", password="x", audio_codecs=()).aor()
-    assert "audio_codecs" not in aor
+    assert "audio_codecs=pcmu,pcma,g722/16000/1,opus/48000/2;" in aor
+
+
+@pytest.mark.parametrize("name", ["l16", "L16"])
+def test_a_bare_l16_is_refused(name):
+    with pytest.raises(ValueError, match="rate and channels"):
+        Account(user="alice", domain="example.com", password="x", audio_codecs=(name,))
 
 
 def test_aor_registrar_uri_is_not_double_prefixed():

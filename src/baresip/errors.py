@@ -211,6 +211,25 @@ class AudioRestarted(BaresipError):
     """
 
 
+class AudioBridged(BaresipError):
+    """The call's audio is bridged to another call.
+
+    While two calls are bridged (:meth:`Call.bridge
+    <baresip.call.Call.bridge>`) each far end hears the other, and the
+    application neither hears nor sends on either call. Raised by
+    :meth:`~baresip.audio.CallAudio.write` and
+    :meth:`~baresip.audio.CallAudio.flush_tx` on such a call.
+    """
+
+
+class BridgeError(BaresipError):
+    """Two calls could not be bridged.
+
+    Both must be established, with their audio started, and neither may
+    be in a bridge already.
+    """
+
+
 class VideoNotActive(BaresipError):
     """The call has no video to exchange.
 

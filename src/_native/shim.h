@@ -169,6 +169,18 @@
  * {"error":"headers_too_long"} and leaves the earlier headers in place. */
 #define BP_CMD_CALL_SET_CLOSE_HEADERS 27
 
+/* Bridge two calls' audio, or end a bridge. Argument: "<call> <other>" to
+ * bridge two established calls, "<call> 0" to end the bridge <call> is in
+ * (a no-op when it is in none). While bridged, each call's far end hears
+ * the other's, converted between their rates and channels, and Python
+ * neither hears nor sends on either call. A bridge survives a hold or a
+ * renegotiation and ends by itself when either call closes. Completes with
+ * {"error":"..."}: "same_call", "not_established", "no_audio" (a call's
+ * audio has not started), "already_bridged", or
+ * "no_conversion" (the two calls' sample rates are not a whole multiple of
+ * each other). */
+#define BP_CMD_CALL_BRIDGE 28
+
 /* Test-only commands: fixed inputs in, observable events out, so the paths
  * under them — the JSON encoder, the handle table, header extraction — are
  * testable without network traffic. Harmless if sent in production. */
@@ -180,6 +192,7 @@
 #define BP_CMD_TEST_HANDLE_COUNT 105 /* live slots by type, as JSON */
 #define BP_CMD_TEST_VIDEO_SLOT 106   /* json_args: "HANDLE W H FPS" (W=0 drops) */
 #define BP_CMD_TEST_VIDEO_LOOP 107   /* json_args: a handle; echoes TX into RX */
+#define BP_CMD_TEST_BRIDGE 108       /* json_args: "HANDLE TX_SKEW_PPM WARN_SECS" */
 
 /* Event ids delivered to bp_event_h.
  *
@@ -416,7 +429,20 @@ int32_t bp_audio_read(uint32_t call_handle, uint32_t epoch, uint8_t *dst, uint32
  * bp_audio_write could not take — the caller already sees that in the
  * return value; it is repeated here so one snapshot tells the whole
  * story. tx_flushed counts bytes bp_audio_flush_tx requests discarded
- * before they reached the wire. */
+ * before they reached the wire.
+ *
+ * A bridged call counts, since the bridge began: in bridge_frames the
+ * frames it carried to the other call; in bridge_dropped those dropped
+ * because the other call's transmit ring was over its limit; in
+ * bridge_unsent those the other call had no stream for (its streams were
+ * being replaced) or no conversion; and in bridge_gaps the frames of
+ * silence this call sent in a gap of 60 ms or less in the other call's
+ * audio. bridge_dropped and bridge_gaps are the two faces of a slip: the
+ * two far ends' clocks differ, so one side delivers audio a little faster
+ * than the other sends it, or audio arrives late and then in a burst. The
+ * health sampler warns about a bridge in which three frames or more
+ * slipped within a minute, at most once a minute.
+ * bp_audio_write and bp_audio_flush_tx return -EBUSY on a bridged call. */
 struct bp_audio_stats {
     uint32_t epoch;
     uint32_t tx_fill, tx_high_water;
@@ -427,6 +453,10 @@ struct bp_audio_stats {
     uint64_t tx_flushed;
     uint64_t rx_dropped;
     uint64_t rx_discarded;
+    uint64_t bridge_frames;  /* frames carried to a bridged call */
+    uint64_t bridge_dropped; /* frames dropped: its transmit ring was over the limit */
+    uint64_t bridge_unsent;  /* frames it had no stream, or no conversion, for */
+    uint64_t bridge_gaps;    /* frames of silence sent in short gaps in its audio */
 };
 
 /* Fill `out` and return 0, or ENOENT as bp_audio_probe. Any thread. */
@@ -438,6 +468,11 @@ int bp_audio_stats_get(uint32_t call_handle, struct bp_audio_stats *out);
  * discarded bytes are counted in tx_flushed. Returns 0, or -ENOENT /
  * -ESTALE as bp_audio_write. Any thread. */
 int bp_audio_flush_tx(uint32_t call_handle, uint32_t epoch);
+
+/* The audio half of BP_CMD_CALL_BRIDGE; applications use the command. */
+int bp_audio_bridge(uint32_t a, uint32_t b);
+int bp_audio_unbridge(uint32_t a);
+int bp_audio_test_bridge(uint32_t call, int32_t tx_skew_ppm, uint32_t warn_secs);
 
 /* Programmatic video (the "vidmem" driver).
  *

@@ -140,8 +140,8 @@
             <param name="aggressive-nat-detection" value="true"/>
             <param name="NDLB-force-rport" value="true"/>
             <param name="NDLB-received-in-nat-reg-contact" value="true"/>
-            <param name="inbound-codec-prefs" value="G722,PCMU,PCMA"/>
-            <param name="outbound-codec-prefs" value="G722,PCMU,PCMA"/>
+            <param name="inbound-codec-prefs" value="G722,PCMU,PCMA,L16@48000h,L16@16000h,L16@8000h"/>
+            <param name="outbound-codec-prefs" value="G722,PCMU,PCMA,L16@48000h,L16@16000h,L16@8000h"/>
             <param name="rtp-timer-name" value="soft"/>
             <param name="dtmf-type" value="rfc2833"/>
             <!-- Without an explicit interval sofia sends no RTCP at all;
