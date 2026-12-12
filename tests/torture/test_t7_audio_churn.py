@@ -19,7 +19,7 @@ stream afterwards.
 import asyncio
 
 import pytest
-from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, scaled
+from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, free_sip_address, scaled
 
 from baresip import (
     Account,
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.torture
 IO_ROUNDS = 150
 HOLD_CYCLES = 200
 CHECK_EVERY = 25
-OWN = "127.0.0.1:5082"
+OWN = free_sip_address()
 CONF = Config(
     net_interface="127.0.0.1",
     max_concurrent_calls=None,

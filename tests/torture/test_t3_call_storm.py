@@ -17,7 +17,7 @@ every hundred calls.
 import asyncio
 
 import pytest
-from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, scaled
+from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, free_sip_address, scaled
 
 from baresip import Account, CallState, Config, Runtime, UserAgent
 
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.torture
 
 TOTAL = 2000
 CHECK_EVERY = 100
-OWN = "127.0.0.1:5080"
+OWN = free_sip_address()
 
 
 async def wait_closed(call, timeout: float = 5.0) -> None:
