@@ -4,7 +4,14 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
-## [0.8.1] - unreleased
+## [0.8.1] - 2026-12-12
+
+### Upgrading from 0.8.0
+
+A security release: upgrade. No code has to change, with one thing to check:
+code that compares `Call.close_reason` with a fixed text, such as
+`"Connection reset by peer [54]"`, now sees the far end's `Reason` header
+appended to it; compare the start of the text, or use `Call.close_cause`.
 
 ### Security
 
