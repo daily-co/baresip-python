@@ -1208,6 +1208,29 @@ static void bp_bevent_h(enum bevent_ev ev, struct bevent *event, void *arg)
     }
 }
 
+/* End the call of a dial whose connect failed.
+ *
+ * A connect that fails once the call exists (the first INVITE refused by
+ * the kernel, say) has already reported the call, and this shim took a
+ * reference for it then. The stack lets go of its own reference and sends
+ * no CLOSED, so the call would stay in its user agent's list with this
+ * shim as its only owner: never ended for the application, and freed
+ * twice at teardown, once by the list and once by the handle table. It is
+ * reported closed and released here, as any call is at its end; releasing
+ * the last reference also takes it off the list. */
+static void failed_dial_close(struct ua *ua, struct call *call, int err)
+{
+    char text[64];
+
+    if (!bp_call_handle_find(call))
+        return;
+    re_snprintf(text, sizeof(text), "%m", err);
+    emit_stack_event(BEVENT_CALL_CLOSED, ua, call, NULL, text);
+    bp_aumem_slot_drop(bp_call_handle_find(call));
+    bp_vidmem_slot_drop(bp_call_handle_find(call));
+    handle_drop_ptr(call);
+}
+
 int bp_bevent_max(void)
 {
     return BEVENT_MAX;
@@ -1635,6 +1658,10 @@ static void cmd_handler(int id, void *data, void *arg)
                 named = !account_set_display_name(ua_account(ua), dname);
         }
 
+        /* The stack puts every new call at the tail of its user agent's
+         * list (call_alloc). A connect that fails after building its call
+         * leaves it there, at a tail that was not there before. */
+        struct le *tail_before = list_tail(ua_calls(ua));
         int cerr = ua_connect_dir(ua, &call, NULL, uri, video ? VIDMODE_ON : VIDMODE_OFF,
                                   SDP_SENDRECV, vdir);
 
@@ -1650,6 +1677,10 @@ static void cmd_handler(int id, void *data, void *arg)
             list_flush(&hdrs);
         }
         if (cerr) {
+            struct le *tail = list_tail(ua_calls(ua));
+
+            if (tail && tail != tail_before)
+                failed_dial_close(ua, tail->data, cerr);
             re_snprintf(json, sizeof(json), "{\"error\":\"connect\",\"errno\":%d}", cerr);
             bp_emit(BP_EV_DONE, msg->handle, json);
             break;

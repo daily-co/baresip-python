@@ -4,6 +4,20 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [0.8.1] - unreleased
+
+### Fixed
+
+- A dial whose first INVITE the kernel refuses to send no longer leaves its
+  call behind. The dial raised `BaresipError` as it should, but the call the
+  stack had already built stayed alive with no `CALL_CLOSED`, and was freed
+  twice when the runtime shut down: on Linux the process aborted with
+  `tcache_thread_shutdown(): unaligned tcache chunk detected`, with or
+  without `Runtime.close()`. A firewall rule that drops the packet (EPERM)
+  did it, and so did an INVITE too large for one UDP packet (EMSGSIZE),
+  which custom headers can make. The call is now reported closed and
+  released when the dial fails.
+
 ## [0.8.0] - 2026-12-11
 
 ### Upgrading from 0.7.1
