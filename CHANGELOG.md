@@ -6,6 +6,52 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
 
 ## [0.8.1] - unreleased
 
+### Security
+
+- The bundled libre and baresip are 4.14.0, up from 4.13.0. libre 4.14.0
+  fixes six advisories:
+  - [GHSA-8453-rw9w-vjqc](https://github.com/baresip/re/security/advisories/GHSA-8453-rw9w-vjqc)
+    (high): a malformed Contact in the message that creates a dialog led to
+    an out-of-bounds read on a later request of that dialog, which a remote
+    peer can use to crash the process.
+  - [GHSA-5c2h-vmpx-gjjc](https://github.com/baresip/re/security/advisories/GHSA-5c2h-vmpx-gjjc)
+    (high): parsing a SIP start line takes time quadratic in its length, which
+    an unauthenticated peer can use to tie up the SIP thread.
+  - [GHSA-mx42-5mhg-xqhv](https://github.com/baresip/re/security/advisories/GHSA-mx42-5mhg-xqhv)
+    (high): a double free when this side, as a TLS server, picks its
+    certificate for a client's SNI. In this binding only an account given a
+    certificate (`cert=` in `Account.extra_params`) that receives TLS
+    connections is affected.
+  - [GHSA-84rg-qrg9-xc4c](https://github.com/baresip/re/security/advisories/GHSA-84rg-qrg9-xc4c),
+    [GHSA-rhf8-6q7v-jwgc](https://github.com/baresip/re/security/advisories/GHSA-rhf8-6q7v-jwgc)
+    and [GHSA-mwj2-vwrx-5qvm](https://github.com/baresip/re/security/advisories/GHSA-mwj2-vwrx-5qvm)
+    (medium): SRTP and SRTCP packets that fail authentication could change a
+    stream's state or fill its table, and SRTCP with AES-GCM had no replay
+    check.
+
+  For three of them the advisories list affected versions that stop before
+  4.13.0; their fixes came after 4.13.0, so 4.13.0 is affected by all six.
+- baresip 4.14.0 fixes a one-byte stack overflow when decoding a crafted DTLS
+  fingerprint in an SDP, reachable with `mediaenc=dtls_srtp`. It has no
+  advisory.
+
+### Changed
+
+- A call the far end hangs up with a `Reason` header has that header's value
+  in its close text: `Call.close_reason` reads, for example,
+  `Connection reset by peer [54],Q.850;cause=16;text="Normal call clearing"`
+  where it read `Connection reset by peer [54]`. `Call.close_cause` is
+  unchanged. Code that compares the whole text needs to compare its start.
+- When this side is the target of an attended transfer, the call that an
+  INVITE with Replaces replaces now closes only once the new call is
+  answered. If the new call is refused, the old one stays up.
+- Received audio queued at the moment a call is put on hold is discarded,
+  where before it played after the resume.
+- A re-INVITE or other request inside a call that is in flight when its TCP
+  or TLS connection drops now fails at once, and the call stays up; before,
+  the request timed out after 32 seconds and ended the call. Such a call is
+  ended by `rtp_timeout` if its media has gone too.
+
 ### Fixed
 
 - A dial whose first INVITE the kernel refuses to send no longer leaves its
@@ -17,6 +63,14 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   did it, and so did an INVITE too large for one UDP packet (EMSGSIZE),
   which custom headers can make. The call is now reported closed and
   released when the dial fails.
+- From libre 4.14.0:
+  - a request sent on a TCP or TLS connection now fails when the connection
+    closes, where before it waited for its timeout;
+  - a use-after-free in the SIP connection queue is gone;
+  - a call hung up before any provisional response no longer keeps its
+    request until the runtime shuts down;
+  - a call hung up while the target's address is still being resolved is no
+    longer sent.
 
 ## [0.8.0] - 2026-12-11
 

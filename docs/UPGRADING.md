@@ -11,8 +11,8 @@ upstream has declined or not yet released, which is carried as a patch file (see
 
 | Submodule | Version | Commit |
 |---|---|---|
-| `third_party/re` | v4.13.0 | `b827bcaf55a18be141ca7bcee1e22872a3a29656` |
-| `third_party/baresip` | v4.13.0 | `8a4f18c1c1b5331daa026236dcdd108deff601e8` |
+| `third_party/re` | v4.14.0 | `7e18b65d09696a1b0418888d82be2e44e2917af6` |
+| `third_party/baresip` | v4.14.0 | `96a5de241db5f6a57fab30e8b73f9f54bdf9be53` |
 
 baresip and libre are released in lockstep; always bump both to the same version.
 

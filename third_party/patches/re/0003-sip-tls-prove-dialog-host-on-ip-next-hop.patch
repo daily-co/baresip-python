@@ -103,8 +103,8 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
 --- a/src/sip/dialog.c
 +++ b/src/sip/dialog.c
-@@ -39,6 +39,9 @@ struct sip_dialog {
- 	size_t rpos;
+@@ -36,6 +36,9 @@ struct sip_dialog {
+ 	size_t rend;
  	enum sip_transp tp;
  	uint32_t srcport;
 +	char *tls_host;   /**< Host name this side configured for the
@@ -113,7 +113,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  };
  
  
-@@ -57,6 +60,26 @@ static void destructor(void *arg)
+@@ -54,6 +57,26 @@ static void destructor(void *arg)
  	mem_deref(dlg->rtag);
  	mem_deref(dlg->uri);
  	mem_deref(dlg->mb);
@@ -140,10 +140,10 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  }
  
  
-@@ -142,6 +165,10 @@ int sip_dialog_alloc(struct sip_dialog **dlgp,
- 		pl_set_str(&pl, dlg->uri);
- 		err = uri_decode(&dlg->route, &pl);
- 	}
+@@ -157,6 +180,10 @@ int sip_dialog_alloc(struct sip_dialog **dlgp,
+ 	dlg->mb->pos = 0;
+ 
+ 	err = route_decode(&dlg->route, dlg->mb, dlg->rend, dlg->uri);
 +	if (err)
 +		goto out;
 +
@@ -151,10 +151,10 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
   out:
  	if (err)
-@@ -254,6 +281,16 @@ int sip_dialog_accept(struct sip_dialog **dlgp, const struct sip_msg *msg)
- 		pl_set_str(&pl, dlg->uri);
- 		err = uri_decode(&dlg->route, &pl);
- 	}
+@@ -259,6 +286,16 @@ int sip_dialog_accept(struct sip_dialog **dlgp, const struct sip_msg *msg)
+ 	dlg->mb->pos = 0;
+ 
+ 	err = route_decode(&dlg->route, dlg->mb, dlg->rend, dlg->uri);
 +	if (err)
 +		goto out;
 +
@@ -168,7 +168,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
   out:
  	if (err)
-@@ -398,6 +435,7 @@ int sip_dialog_fork(struct sip_dialog **dlgp, struct sip_dialog *odlg,
+@@ -389,6 +426,7 @@ int sip_dialog_fork(struct sip_dialog **dlgp, struct sip_dialog *odlg,
  
  	dlg->callid  = mem_ref(odlg->callid);
  	dlg->ltag    = mem_ref(odlg->ltag);
@@ -176,7 +176,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	dlg->hash    = odlg->hash;
  	dlg->lseq    = odlg->lseq;
  	dlg->lseqinv = odlg->lseqinv;
-@@ -712,6 +750,20 @@ enum sip_transp sip_dialog_tp(const struct sip_dialog *dlg)
+@@ -700,6 +738,20 @@ enum sip_transp sip_dialog_tp(const struct sip_dialog *dlg)
  }
  
  
@@ -207,7 +207,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	char *branch;
  	struct mbuf *mb;
  	sip_send_h *sendh;
-@@ -89,6 +90,7 @@ static void destructor(void *arg)
+@@ -92,6 +93,7 @@ static void destructor(void *arg)
  	mem_deref(req->ct);
  	mem_deref(req->met);
  	mem_deref(req->uri);
@@ -215,7 +215,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	mem_deref(req->host);
  	mem_deref(req->branch);
  	mem_deref(req->mb);
-@@ -210,7 +212,9 @@ out:
+@@ -213,7 +215,9 @@ out:
  static int request(struct sip_request *req, enum sip_transp tp,
  		   const struct sa *dst)
  {
@@ -225,7 +225,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	int err = ENOMEM;
  
  	req->provrecv = false;
-@@ -232,13 +236,21 @@ static int request(struct sip_request *req, enum sip_transp tp,
+@@ -235,13 +239,21 @@ static int request(struct sip_request *req, enum sip_transp tp,
  			goto out;
  	}
  
@@ -250,7 +250,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  					 connect_handler, response_handler,
  					 req);
  	}
-@@ -969,6 +981,8 @@ int sip_drequestf(struct sip_request **reqp, struct sip *sip, bool stateful,
+@@ -975,6 +987,8 @@ int sip_drequestf(struct sip_request **reqp, struct sip *sip, bool stateful,
  
  	req->reqp = reqp;
  	req->srcport = sip_dialog_srcport(dlg);
@@ -326,7 +326,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  }
  
  
-@@ -764,7 +768,8 @@ static uint32_t get_hash_of_fromhdr(struct mbuf *mb)
+@@ -768,7 +772,8 @@ static uint32_t get_hash_of_fromhdr(struct mbuf *mb)
  
  
  static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
@@ -336,7 +336,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  		     sip_conn_h *connh, sip_transp_h *transph, void *arg)
  {
  	struct sip_conn *conn, *new_conn = NULL;
-@@ -774,6 +779,7 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
+@@ -778,6 +783,7 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
  
  #ifndef USE_TLS
  	(void) host;
@@ -344,7 +344,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  #endif
  
  	conn = conn_find(sip, dst, secure);
-@@ -846,6 +852,7 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
+@@ -856,6 +862,7 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
  		const struct sip_transport *transp;
  		struct sip_ccert *ccert;
  		uint32_t hash = 0;
@@ -352,7 +352,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  
  		transp = transp_find(sip, SIP_TRANSP_TLS, sa_af(dst), dst);
  		if (!transp || !transp->tls) {
-@@ -872,9 +879,28 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
+@@ -882,9 +889,28 @@ static int conn_send(struct sip_connqent **qentp, struct sip *sip, bool secure,
  				goto out;
  		}
  
@@ -382,7 +382,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  	}
  #endif
  
-@@ -1568,8 +1594,8 @@ void sip_transp_flush(struct sip *sip)
+@@ -1592,8 +1618,8 @@ void sip_transp_flush(struct sip *sip)
  
  int sip_transp_send(struct sip_connqent **qentp, struct sip *sip, void *sock,
  		    enum sip_transp tp, const struct sa *dst, char *host,
@@ -393,7 +393,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  {
  	const struct sip_transport *transp;
  	struct sip_conn *conn;
-@@ -1628,7 +1654,8 @@ int sip_transp_send(struct sip_connqent **qentp, struct sip *sip, void *sock,
+@@ -1652,7 +1678,8 @@ int sip_transp_send(struct sip_connqent **qentp, struct sip *sip, void *sock,
  			err = tcp_send(conn->tc, mb);
  		}
  		else
@@ -403,7 +403,7 @@ libre is BSD-3-Clause; this patch is offered under the same terms.
  					connh, transph, arg);
  		break;
  
-@@ -2011,6 +2038,24 @@ struct tcp_conn *sip_msg_tcpconn(const struct sip_msg *msg)
+@@ -2035,6 +2062,24 @@ struct tcp_conn *sip_msg_tcpconn(const struct sip_msg *msg)
  }
  
  
