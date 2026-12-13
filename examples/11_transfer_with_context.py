@@ -83,6 +83,7 @@ async def main():
         # the context it carries.
         async def follow(request):
             print(f"caller's phone: asked to call {request.target}", flush=True)
+            print(f"caller's phone: with headers {', '.join(request.headers)}", flush=True)
             await callers_call.accept_transfer()
 
         callers_call.on_transfer_request(lambda request: asyncio.ensure_future(follow(request)))

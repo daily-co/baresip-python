@@ -16,6 +16,11 @@ The receptionist pattern, in its two halves:
    parties directly with an attended transfer (a REFER carrying a
    Replaces header) and drops out; both of its legs end.
 
+The pump in step 1 keeps the bot's code in the audio path. When the bot
+only needs to connect the two parties and stay out of the conversation,
+``call.bridge(other)`` does it inside the native layer, and also works
+when a far end cannot take a transfer request; example 12 shows that.
+
 The bot registers, answers the first caller, and consults
 ``TRANSFER_TO``. The caller must reach the bot *bridged through the
 switch* (dialing its extension) — a switch refuses to transfer a leg
@@ -44,10 +49,10 @@ CONF = Config(net_interface="127.0.0.1")
 
 async def pump(src, dst) -> None:
     # One direction of the bridge: what src's peer says, dst's peer
-    # hears. 20 ms at a time; the rings absorb pacing jitter. Holds and
-    # renegotiations swap the underlying streams mid-flight — the typed
-    # audio errors just mean "try again", and the pump carries on until
-    # it is cancelled.
+    # hears. Every 20 ms it moves whatever audio has arrived; the call's
+    # buffers absorb the uneven timing. A hold or a renegotiation swaps
+    # the streams underneath — the typed audio errors just mean "try
+    # again", and the pump carries on until it is cancelled.
     while True:
         try:
             pcm = src.audio.read(3840)

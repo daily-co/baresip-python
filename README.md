@@ -40,9 +40,10 @@ test users (`1001`/`1002`, password `bench1234`) and an echo service at extensio
 make bench-up
 ```
 
-The examples are the tutorial, written to be read in order. Each is self-contained,
-heavily commented, and configured entirely through `SIP_USER`/`SIP_PASS`/`SIP_DOMAIN`
-environment variables whose defaults match the bench.
+The examples are the tutorial, written to be read in order. Each is self-contained and
+heavily commented. They take their settings from environment variables, listed in each
+example's docstring; the account ones (`SIP_USER`, `SIP_PASS`, `SIP_DOMAIN`) default to the
+bench. Examples 11 and 12 need neither the bench nor any setting.
 
 **[01 — register](examples/01_register.py).** The core lifecycle: one `Runtime` per process
 (it owns the SIP thread), a `UserAgent` bound to an `Account`, `register()`, a clean
@@ -117,6 +118,18 @@ SIP_LISTEN=127.0.0.1:5070 uv run python examples/08_video_call.py
 SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run python examples/08_video_call.py
 ```
 
+**[09 — mid-call video](examples/09_midcall_video.py).** A call that starts audio-only and
+brings video up and down again with `call.set_video_direction()` (`call.add_video()` and
+`call.remove_video()` are its shorthands), while the audio carries on. It also shows the retry
+a direction change needs right after the call is set up. The answering side does nothing
+beyond `answer(video=True)`: the stack accepts the offer by itself. Two instances, as in
+example 08:
+
+```
+SIP_LISTEN=127.0.0.1:5070 uv run python examples/09_midcall_video.py
+SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run python examples/09_midcall_video.py
+```
+
 **[10 — encrypted calls](examples/10_encrypted_call.py).** SRTP with one account setting,
 and a call that reports what it got. Answer calls and follow each caller's offer, or set
 `SIP_ENCRYPTION=srtp` to accept and place only encrypted calls; it registers over TLS, so
@@ -187,7 +200,8 @@ anyway. Nor can the answer (`200 OK`): the stack has no way to add them yet.
 `call.close_cause` says why, as one of a fixed set: `remote_hangup`, `local_hangup`,
 `rejected`, `failed`, `timeout`, `transferred`. `call.close_reason` is the stack's own text,
 for logs; it is easy to misread, since a far end's ordinary hang-up reads
-`Connection reset by peer [54]`.
+`Connection reset by peer [54]` (the number is the platform's error code: 54 on macOS, 104 on
+Linux), followed by the `Reason` header of the far end's BYE when it has one.
 
 A call can end without the application hanging up. Headers for that are set ahead:
 
@@ -277,7 +291,7 @@ second = await ua.dial("sip:agent@example.com", display_name="Jane Doe")
 await second.wait_established()
 await first.bridge(second)
 
-first.on_dtmf(lambda digit: asyncio.ensure_future(second.send_dtmf(digit.digit)))  # digits are not audio
+first.on_dtmf(lambda event: asyncio.ensure_future(second.send_dtmf(event.digit)))  # digits are not audio
 ```
 
 The two far ends keep their own clocks, and no two clocks agree exactly. When one side
@@ -295,12 +309,13 @@ the receiving side — a peer's REFER as a typed `TransferRequest`, governed by 
 `transfer_policy` that defaults to manual because a transfer is the far end instructing
 your agent to place a call. The semantics have real surprises (a successful transfer
 *closes* your call; that is the protocol, not the binding) — read
-[docs/TRANSFER.md](docs/TRANSFER.md) before building on them. Example 07 is the runnable
-version.
+[docs/TRANSFER.md](docs/TRANSFER.md) before building on them. Examples 07 (attended
+transfer), 11 (blind transfer with context) and 12 (a transfer by bridging) are the runnable
+versions.
 
 ## Video
 
-Calls made or answered with ``video=True`` negotiate VP8, and `call.video` exchanges it as
+Calls made or answered with `video=True` negotiate VP8, and `call.video` exchanges it as
 packed I420 frames — `write_frame()` feeds the paced encoder, `read_frame()` takes decoded
 frames, and camera capture (`avcapture` on macOS, `v4l2` on Linux) is pure configuration
 via `Config(video_source=...)`. The library deliberately ships no display: rendering

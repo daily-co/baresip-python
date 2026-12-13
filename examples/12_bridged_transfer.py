@@ -93,7 +93,6 @@ async def main():
         await first.answer()
         await callers_call.wait_established()
         await first.wait_established()
-        await asyncio.sleep(0.3)  # the call's audio is up
         print("bot: talking to the caller", flush=True)
 
         # Until the bridge, the call's audio is the bot's: here, a short
@@ -106,7 +105,6 @@ async def main():
         await agents_call.answer()
         await second.wait_established()
         await agents_call.wait_established()
-        await asyncio.sleep(0.3)  # the second call's audio is up
 
         await first.bridge(second)
         print(f"bot: caller bridged with {first.bridged_with.peer}", flush=True)

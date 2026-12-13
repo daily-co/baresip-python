@@ -85,7 +85,6 @@ async def legs(local_stack):
         await target_call.answer()
         await second.wait_established()
         await target_call.wait_established()
-        await asyncio.sleep(0.5)  # both calls' audio is up
         return Legs(caller_call, first, second, target_call)
 
     return connect
