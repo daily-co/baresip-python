@@ -136,6 +136,15 @@ server:
 uv run python examples/11_transfer_with_context.py
 ```
 
+**[12 — bridged transfer](examples/12_bridged_transfer.py).** A bot hands a caller to a human
+agent by calling the agent itself and bridging the two calls, for far ends that do not carry
+out a transfer request. The bot forwards DTMF across the bridge and hangs up one call when the
+other ends. It plays the caller, the bot and the agent in one process, with no server:
+
+```
+uv run python examples/12_bridged_transfer.py
+```
+
 ## Audio and device selection
 
 Audio drivers are chosen when the runtime starts — `Config(audio_source=...,
@@ -261,6 +270,7 @@ the native layer. The application hears and sends nothing on either call meanwhi
 `call.unbridge()` ends it, and so does either call closing; the call that remains is the
 application's again. This is how a transfer is done on a far end that takes no transfer
 request: place the second call, bridge, and keep the process alive until one side hangs up.
+[Example 12](examples/12_bridged_transfer.py) runs the whole pattern.
 
 ```python
 second = await ua.dial("sip:agent@example.com", display_name="Jane Doe")
