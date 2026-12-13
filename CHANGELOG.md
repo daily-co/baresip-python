@@ -12,11 +12,18 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   bridging the two calls with `Call.bridge()`, forwarding DTMF and hanging up one call when the
   other ends. It runs in one process on loopback, with no server.
 - The examples that need no server (`11` and `12`) run in the unit suite.
+- A release tag creates a GitHub Release whose notes are that version's CHANGELOG section,
+  taken by `scripts/changelog_section.py`.
 
 ### Changed
 
 - docs/TRANSFER.md: when a peer does not support `Replaces`, the fallback is `Call.bridge()`,
   not an audio pump in Python.
+- The README opens with what the package is and how it differs from Python wrappers that drive
+  a separately installed baresip program, and compares it with PJSUA2, pyVoIP, PySIP and the
+  `baresipy` wrapper. The platform list names the macOS floor the wheels need: macOS 15.
+- The PyPI summary, keywords and classifiers describe the package as a pip-installable SIP
+  (VoIP) stack with an asyncio API.
 
 ## [0.8.1] - 2026-12-12
 

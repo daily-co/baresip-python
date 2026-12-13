@@ -1,20 +1,58 @@
 # baresip-python
 
-Python bindings for the [baresip](https://github.com/baresip/baresip) SIP stack — a complete,
-embeddable SIP user agent for Python applications: registration, inbound and outbound calls,
-programmatic PCM audio and VP8 video access, and DTMF, with an asyncio-native API.
+baresip-python is a pip-installable SIP (VoIP) stack for Python, built on
+[baresip](https://github.com/baresip/baresip), with an asyncio API for making and receiving
+calls: registration, inbound and outbound calls, PCM audio and VP8 video in your Python code,
+DTMF, and call transfer. It is the SIP stack behind
+[Pipecat's SIP transport](https://docs.pipecat.ai/api-reference/server/services/transport/sip).
 
 > Current release: `v0.8.1` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
 > version may break the API, and every break is called out in the CHANGELOG.
 
 ## What this is
 
-- `pip install baresip-python`, `import baresip` — no compiler, no system SIP stack needed
-  (wheels statically bundle [libre](https://github.com/baresip/re) and libbaresip).
+- **The baresip stack itself, not a wrapper around the baresip program.** Python wrappers for
+  baresip, such as `baresipy` and `python-sip-client`, start a `baresip` program that you
+  install separately (for example `apt-get install baresip`) and drive it through its console.
+  The baresip-python wheels contain the stack: [libre](https://github.com/baresip/re)
+  and libbaresip are statically linked into the package. `pip install baresip-python` is the
+  whole install, with no separate baresip, no system SIP stack and no compiler. Wheels cover
+  Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11–3.14; see
+  [Platform support](#platform-support).
 - A **generic** binding: nothing framework-specific inside. Audio can go to/from WAV files
   (baresip's built-in drivers) or to/from your application as raw PCM (the `aumem` driver) —
   which is how frameworks like [pipecat](https://github.com/pipecat-ai/pipecat) consume it.
 - BSD-2-Clause, on top of baresip/libre (BSD-3). No GPL code is ever published in our binaries.
+
+## Why baresip-python?
+
+How it compares with the Python SIP libraries most often recommended for calls, and with a
+baresip wrapper, as of 2026-12-13. Each project's own docs, PyPI page and source are the
+sources; "not documented" means the project's docs don't list the feature. For `baresipy`,
+"1.x" means its pre-releases, which need `pip install --pre`; a plain install gets 0.1.5.
+
+| | baresip-python | PJSUA2 (pjproject) | pyVoIP | PySIP (`PySIPio`) | `baresipy` (a wrapper) |
+|---|---|---|---|---|---|
+| Install | Binary wheels from PyPI, nothing else to install | No official wheel: build pjproject with SWIG. Community wheels exist, some built without sound or video | Pure-Python wheel | Pure-Python wheel | Pure-Python wheel, plus baresip and ffmpeg from the system's package manager |
+| asyncio API | Yes | No (callbacks) | No (threads) | Yes | No (threads) |
+| Audio codecs | G.711, G.722, Opus, L16 | G.711, G.722, Opus, Speex, iLBC, GSM, AMR, G.729 and more (build options) | G.711 (PCMU, PCMA) | G.711 (PCMU, PCMA) | Those of the installed baresip |
+| Video | VP8 | Yes (build option) | No | No | Not documented |
+| SIP over TLS / SRTP | Yes / yes (SDES; DTLS-SRTP by setting) | Yes / yes (SDES, DTLS) | No in 1.6.x (TLS in the 2.0 alpha) / not documented | TLS option in the code / not documented | 1.x only |
+| DTMF | Send and receive, RTP events or SIP INFO | Send and receive, RFC 2833 or SIP INFO | Receive only, RFC 2833 | Receive only, RFC 2833 and in-band | Sent in-band (0.1.5) or as RFC 4733 (1.x); received digits parsed from baresip's console output |
+| Transfer | Blind and attended | Blind and attended | No in 1.6.x (in the 2.0 alpha) | REFER to a number | 1.x only (blind) |
+| License | BSD-2-Clause | GPL-2.0-or-later, or commercial | GPL-3.0 | MIT | MIT (metadata) / Apache-2.0 (LICENSE file) |
+
+Where the others are the better choice:
+
+- **PJSUA2** has more than two decades of development, a very broad feature set (presence,
+  ICE/TURN, many codecs), continuous fuzzing, and a commercial license option.
+- **pyVoIP** is pure Python with no native dependencies, so its wheel installs on any
+  platform, Windows included, and its code is easy to read and change.
+- **PySIP** is pure-Python asyncio with ready-made IVR helpers (speech, DTMF gathering,
+  answering-machine detection) for short call-flow scripts.
+- **`baresipy`**'s 1.x pre-releases come with voice-bot helpers built in: text to speech,
+  IVR menus and an HTTP/WebSocket gateway.
+- On **Windows**, baresip-python runs under WSL2 only; it has no native Windows wheel.
 
 ## Quick start
 
@@ -354,7 +392,7 @@ among them) that log through loguru.
 
 ## Platform support
 
-Linux (x86_64, aarch64) and macOS (Apple Silicon and Intel), CPython 3.11–3.14. On Windows,
+Linux (x86_64, aarch64) and macOS 15 or later (Apple Silicon and Intel), CPython 3.11–3.14. On Windows,
 [WSL2](https://learn.microsoft.com/windows/wsl/) is the supported path for now — the Linux
 build runs there as-is; native Windows support is a design goal the code keeps its door
 open for, but it is not built or tested today.
