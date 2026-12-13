@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """Warm transfer: consult, bridge the calls yourself, then splice them.
 
 The receptionist pattern, in its two halves:

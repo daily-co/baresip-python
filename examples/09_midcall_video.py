@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """Starting video in the middle of an audio call — and accepting it.
 
 The call begins audio-only, with the video stream negotiated but

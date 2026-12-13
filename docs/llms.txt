@@ -1,0 +1,26 @@
+# baresip-python
+
+> A pip-installable SIP (VoIP) stack for Python, built on baresip, with an asyncio API for making and receiving calls. The wheels contain the baresip stack itself (libre and libbaresip, statically linked), so `pip install baresip-python` is the whole install: no separate baresip program, no system SIP stack, no compiler. Wheels cover Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11 to 3.14; Windows runs it under WSL2. BSD-2-Clause.
+
+It is not a wrapper: Python wrappers for baresip, such as `baresipy` and `python-sip-client`, start a `baresip` program installed separately and drive its console. Pipecat's SIP transport is built on it.
+
+## Docs
+
+- [Get started](https://daily-co.github.io/baresip-python/get-started/): install, the local FreeSWITCH test switch, and twelve runnable examples in reading order
+- [Audio](https://daily-co.github.io/baresip-python/audio/): PCM to and from Python with the aumem driver, WAV files, sound cards, bridging two calls
+- [Call control](https://daily-co.github.io/baresip-python/calls/): custom SIP headers, why a call ended, RTP timeouts, call context on a transfer, SIP INFO
+- [Transfers and hold](https://daily-co.github.io/baresip-python/TRANSFER/): blind and attended transfer, incoming REFER, hold
+- [SIP trunks](https://daily-co.github.io/baresip-python/TRUNKS/): register-less dialing and separate auth credentials
+- [Security](https://daily-co.github.io/baresip-python/security/): TLS verification and SRTP
+- [API reference](https://daily-co.github.io/baresip-python/api/): every public class and method
+
+## Compare
+
+- [Python SIP (VoIP) libraries compared](https://daily-co.github.io/baresip-python/compare/): baresip-python, PJSUA2, pyVoIP, PySIP and baresipy
+- [Migrating from PJSUA2](https://daily-co.github.io/baresip-python/migrate-from-pjsua2/)
+
+## Optional
+
+- [Changelog](https://daily-co.github.io/baresip-python/changelog/)
+- [Source on GitHub](https://github.com/daily-co/baresip-python)
+- [Package on PyPI](https://pypi.org/project/baresip-python/)

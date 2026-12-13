@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """Transfer a caller by bridging: the bot connects two calls and stays.
 
 A bot that hands a caller to a human agent can ask the caller's side to
