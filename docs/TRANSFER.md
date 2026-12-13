@@ -102,9 +102,15 @@ Success ends **both** of your legs — the two other parties now talk directly.
 The receptionist pattern — answer, consult, optionally bridge the audio in
 Python while both calls are up, then splice and drop out — is
 [example 07](../examples/07_warm_transfer.py). The bridge half needs no SIP at
-all (`call.audio` reads and writes compose into a two-way pump), which is also
-the fallback when a peer does not support `Replaces`: keep bridging; the
-parties still hear each other, you just stay in the path.
+all: `call.audio` reads and writes compose into a two-way pump, which keeps
+your code in the audio path.
+
+When a peer does not support `Replaces`, or takes no transfer request at all,
+connect the two calls with `await call.bridge(consult_call)` instead. The
+audio stays in the native layer and the parties hear each other; you stay in
+the path, forward DTMF, and hang up one call when the other ends.
+[Example 12](../examples/12_bridged_transfer.py) shows it, and the README's
+"Bridging two calls" section has the details.
 
 ## Receiving a transfer
 

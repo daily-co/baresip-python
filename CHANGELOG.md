@@ -4,6 +4,20 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [Unreleased]
+
+### Added
+
+- `examples/12_bridged_transfer.py`: a bot transfers a caller by calling the agent itself and
+  bridging the two calls with `Call.bridge()`, forwarding DTMF and hanging up one call when the
+  other ends. It runs in one process on loopback, with no server.
+- The examples that need no server (`11` and `12`) run in the unit suite.
+
+### Changed
+
+- docs/TRANSFER.md: when a peer does not support `Replaces`, the fallback is `Call.bridge()`,
+  not an audio pump in Python.
+
 ## [0.8.1] - 2026-12-12
 
 ### Upgrading from 0.8.0
