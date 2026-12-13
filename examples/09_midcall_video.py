@@ -50,6 +50,7 @@ import os
 from baresip import (
     Account,
     BaresipError,
+    CallState,
     Config,
     Runtime,
     UserAgent,
@@ -202,7 +203,7 @@ async def main():
                 await call.hangup()
             else:
                 # Callee: just stay on the call until the peer hangs up.
-                while call.state.value != "closed":
+                while call.state is not CallState.CLOSED:
                     await asyncio.sleep(0.2)
                 print("peer hung up")
         finally:

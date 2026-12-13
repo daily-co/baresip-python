@@ -133,7 +133,7 @@ def to_ppm(frame) -> bytes:
 
 
 async def show_video(call, tk_root, label):
-    """Pull received frames; paint the luma plane, append Y4M if asked.
+    """Pull received frames; paint them in the window, append Y4M if asked.
 
     Runs as an asyncio task — which IS the main thread, where Tk must
     live. ``update()`` pumps the window's events each pass.
@@ -172,8 +172,8 @@ async def show_video(call, tk_root, label):
 
 
 async def main():
-    # Surface the stack's warnings (a camera that failed to start, a
-    # declined video stream) — without this they are invisible.
+    # Show the library's log, down to DEBUG: a camera that failed to
+    # start or a declined video stream is otherwise invisible.
     logging.basicConfig(level=logging.DEBUG, format="%(name)s: %(message)s")
     runtime = Runtime()
 
@@ -195,7 +195,7 @@ async def main():
     # mode, the bind address (127.x = a local demo; 0.0.0.0 = reachable
     # from outside) and the dial target when there is one.
     if LISTEN:
-        pin = loopback(LISTEN) and (DIAL is None or "@127." in DIAL or "127." in DIAL)
+        pin = loopback(LISTEN) and (DIAL is None or "127." in DIAL)
     else:
         pin = loopback(domain)
     conf = Config(
@@ -277,8 +277,6 @@ async def main():
             # A heartbeat that says what is actually flowing, so a blank
             # window is never a mystery: sent counts the frames handed to
             # the encoder, read the frames this side decoded.
-            from baresip import VideoNotActive as _VNA
-
             while True:
                 await asyncio.sleep(3)
                 try:
@@ -287,7 +285,7 @@ async def main():
                         f"video: sent={i.tx_frames} read={i.rx_frames} "
                         f"dropped={i.rx_dropped} {i.width}x{i.height}@{i.fps:g}"
                     )
-                except _VNA:
+                except VideoNotActive:
                     print("video: not active (no video negotiated on this call)")
 
         tasks = [
