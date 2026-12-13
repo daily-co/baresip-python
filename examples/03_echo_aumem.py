@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """Programmatic PCM: your code reads and writes the call's audio.
 
 The aumem driver (the default) gives each call a pair of buffers:

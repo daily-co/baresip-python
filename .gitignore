@@ -21,3 +21,6 @@ bench/certs/
 
 # OS
 .DS_Store
+
+# The docs site build (mkdocs build)
+site/

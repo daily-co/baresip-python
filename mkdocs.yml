@@ -1,0 +1,112 @@
+# The docs site: https://daily-co.github.io/baresip-python/
+#
+# Build: uv run --only-group docs mkdocs build --strict
+# Preview: uv run --only-group docs mkdocs serve
+#
+# Pages that repeat README text pull it in at build time (scripts/mkdocs_hooks.py),
+# so the README, the PyPI page and the site never disagree.
+
+site_name: baresip-python
+site_url: https://daily-co.github.io/baresip-python/
+site_description: >-
+  Pip-installable SIP (VoIP) stack for Python, built on baresip, with an asyncio API for
+  making and receiving calls.
+repo_url: https://github.com/daily-co/baresip-python
+repo_name: daily-co/baresip-python
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 Daily. BSD-2-Clause.
+
+docs_dir: docs
+exclude_docs: |
+  RELEASING.md
+  overrides/
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+theme:
+  name: material
+  custom_dir: docs/overrides
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              warn_missing_types: false
+            show_if_no_docstring: true
+            extensions:
+              - scripts/griffe_sphinx_roles.py:SphinxRoles
+            scoped_crossrefs: true
+            members_order: source
+            show_root_heading: true
+            show_root_full_path: false
+            show_source: false
+            show_signature_annotations: true
+            separate_signature: true
+            filters: ["!^_"]
+            heading_level: 2
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Get started: get-started.md
+  - Guides:
+      - Audio: audio.md
+      - Call control: calls.md
+      - Transfers and hold: TRANSFER.md
+      - SIP trunks: TRUNKS.md
+      - Video: VIDEO.md
+      - Security: security.md
+      - Running in production: operations.md
+      - Logging: LOGGING.md
+      - Handles and events: HANDLES-AND-EVENTS.md
+      - Extra modules and GPL codecs: GPL-CODECS.md
+  - Compare:
+      - Python SIP (VoIP) libraries compared: compare.md
+      - Migrating from PJSUA2: migrate-from-pjsua2.md
+  - Reference:
+      - API: api.md
+      - API stability: stability.md
+      - Vendored dependencies: UPGRADING.md
+      - Changelog: changelog.md

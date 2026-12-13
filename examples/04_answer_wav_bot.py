@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """A bot with zero custom audio code: greet the caller, record the caller.
 
 Audio drivers are pure configuration. Here the transmit side plays a WAV

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  {% if page and page.is_homepage %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "baresip-python",
+    "description": "{{ config.site_description | trim }}",
+    "url": "{{ config.site_url }}",
+    "codeRepository": "{{ config.repo_url }}",
+    "programmingLanguage": "Python",
+    "runtimePlatform": "CPython 3.11+",
+    "license": "https://opensource.org/license/bsd-2-clause",
+    "keywords": "SIP, VoIP, telephony, asyncio, baresip, softphone, IVR, SIP trunk",
+    "author": {"@type": "Organization", "name": "Daily", "url": "https://www.daily.co"}
+  }
+  </script>
+  {% endif %}
+{% endblock %}

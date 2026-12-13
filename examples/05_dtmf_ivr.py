@@ -4,6 +4,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["baresip-python>=0.8.1"]
+# ///
+
 """DTMF both ways: a mini-IVR that reacts to keys, and a caller that presses them.
 
 Run without arguments to be the IVR: answer, then press 1 to hear a tone,

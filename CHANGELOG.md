@@ -12,8 +12,15 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   bridging the two calls with `Call.bridge()`, forwarding DTMF and hanging up one call when the
   other ends. It runs in one process on loopback, with no server.
 - The examples that need no server (`11` and `12`) run in the unit suite.
+- Each example declares its dependency in its first lines (PEP 723 inline script metadata),
+  so `uv run` runs it straight from GitHub, with nothing installed beforehand.
 - A release tag creates a GitHub Release whose notes are that version's CHANGELOG section,
   taken by `scripts/changelog_section.py`.
+- A docs site, https://daily-co.github.io/baresip-python/: the guides, an API reference
+  generated from the docstrings, a comparison with the other Python SIP libraries, and a guide
+  to migrating from PJSUA2. Pages that repeat the README take its sections at build time, so
+  the two never disagree. Every push builds it strictly, and `main` deploys it to GitHub Pages.
+  The PyPI page links it as the Documentation URL from the next release.
 
 ### Changed
 

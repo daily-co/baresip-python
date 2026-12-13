@@ -49,6 +49,7 @@ dependencies = ["cffi>=2.0"]
 
 [project.urls]
 Homepage = "https://github.com/daily-co/baresip-python"
+Documentation = "https://daily-co.github.io/baresip-python/"
 Source = "https://github.com/daily-co/baresip-python"
 Issues = "https://github.com/daily-co/baresip-python/issues"
 Changelog = "https://github.com/daily-co/baresip-python/blob/main/CHANGELOG.md"
@@ -64,6 +65,13 @@ dev = [
     "setuptools>=69",
     # Only the video example's color preview; the library never imports it.
     "numpy>=1.26",
+]
+# The docs site (mkdocs.yml). The API reference is read from the source
+# statically, so building the site needs neither the native extension nor a
+# compiler: `uv run --only-group docs mkdocs build --strict`.
+docs = [
+    "mkdocs-material>=9.8",
+    "mkdocstrings-python>=2.0",
 ]
 
 [tool.setuptools]
