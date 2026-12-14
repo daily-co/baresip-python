@@ -4,7 +4,12 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
-## [Unreleased]
+## [0.8.2] - 2026-12-14
+
+### Upgrading from 0.8.1
+
+No code has to change. The library is the same as 0.8.1; this release adds wheels for
+CPython 3.15 and new examples and documentation.
 
 ### Added
 
@@ -21,7 +26,7 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   generated from the docstrings, a comparison with the other Python SIP libraries, and a guide
   to migrating from PJSUA2. Pages that repeat the README take its sections at build time, so
   the two never disagree. Every push builds it strictly, and `main` deploys it to GitHub Pages.
-  The PyPI page links it as the Documentation URL from the next release.
+  The PyPI page links it as the Documentation URL.
 
 ### Changed
 
