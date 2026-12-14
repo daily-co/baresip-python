@@ -30,6 +30,7 @@ theme:
   features:
     - content.code.copy
     - navigation.footer
+    - navigation.indexes
     - navigation.sections
     - navigation.top
     - search.suggest
@@ -96,6 +97,7 @@ nav:
   - Home: index.md
   - Get started: get-started.md
   - Tutorials:
+      - tutorials/index.md
       - Make and receive calls: tutorials/calls.md
       - An IVR with DTMF: tutorials/ivr.md
   - Guides:
