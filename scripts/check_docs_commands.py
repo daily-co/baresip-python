@@ -20,8 +20,10 @@ import argparse
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +48,9 @@ class Step:
     ready: str | None = None
     then_expect: list[str] = field(default_factory=list)
     no_sound_card: bool = False  # runs only on a machine without one
+    # Run from a folder outside the clone, as a reader without one does: uv then
+    # ignores the repository's .python-version and picks a Python by itself.
+    outside_clone: bool = False
 
 
 CALLS = "docs/tutorials/calls.md"
@@ -60,6 +65,7 @@ STEPS = [
         page=START,
         expect=["bot: caller's call closed (remote_hangup), agent's call closed (local_hangup)"],
         bench=False,
+        outside_clone=True,
     ),
     Step(
         "dial",
@@ -152,13 +158,19 @@ def page_text(page: str) -> str:
     return re.sub(r"\\\n\s*", "", (ROOT / page).read_text())
 
 
-def localize(cmd: str, remote: bool) -> str:
+def localize(cmd: str, remote: bool, outside: str | None = None) -> str:
+    if outside and not remote:
+        # A copy of the example, away from the clone's .python-version.
+        for name in re.findall(re.escape(RAW) + r"(examples/\S+\.py)", cmd):
+            shutil.copy(ROOT / name, outside)
+            cmd = cmd.replace(RAW + name, Path(name).name)
+        return cmd
     return cmd if remote else cmd.replace(RAW, "")
 
 
-def start(cmd: str) -> subprocess.Popen:
+def start(cmd: str, cwd: Path | str = ROOT) -> subprocess.Popen:
     return subprocess.Popen(
-        cmd, shell=True, cwd=ROOT, text=True,
+        cmd, shell=True, cwd=cwd, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )  # fmt: skip
 
@@ -196,7 +208,8 @@ def run(step: Step, remote: bool) -> list[str]:
                 if line not in text:
                     problems.append(f"{step.page} does not show the output line {line!r}")
 
-    proc = start(localize(step.cmd, remote))
+    outside = tempfile.mkdtemp() if step.outside_clone else None
+    proc = start(localize(step.cmd, remote, outside), cwd=outside or ROOT)
     seen: list[str] = []
     other = ""
     if step.then:
@@ -208,6 +221,8 @@ def run(step: Step, remote: bool) -> list[str]:
             if code != 0:
                 problems.append(f"`{step.then}` exited {code}:\n{other}")
     output, code = finish(proc, seen)
+    if outside:
+        shutil.rmtree(outside, ignore_errors=True)
 
     if code != step.exit_code:
         problems.append(f"exit status {code}, expected {step.exit_code}")
