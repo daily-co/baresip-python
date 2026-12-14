@@ -1,0 +1,63 @@
+# The commands the docs give a reader, run on fresh machines by
+# scripts/check_docs_commands.py: on every pull request that touches the docs
+# or the examples, and every night. The nightly run is what notices a change
+# outside this repository, such as a new uv or Python release, because it
+# installs uv and Python the way a new user would that day.
+
+name: docs-commands
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "examples/**"
+      - "README.md"
+      - "mkdocs.yml"
+      - "bench/**"
+      - "Makefile"
+      - "scripts/check_docs_commands.py"
+      - ".github/workflows/docs-commands.yml"
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-commands-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Python comes from uv's own downloads, as on a machine without one.
+  UV_PYTHON_PREFERENCE: only-managed
+
+jobs:
+  with-test-switch:
+    # The FreeSWITCH image is amd64-only, so every step that needs it runs here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv the way its docs do
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: make bench-up
+      - name: Run the documented commands
+        # The nightly run fetches example 12 by its URL, as Get started shows it.
+        run: python3 scripts/check_docs_commands.py ${{ github.event_name == 'schedule' && '--remote' || '' }}
+      - name: Test switch log
+        if: failure()
+        run: docker exec baresip-bench-freeswitch tail -n 200 /var/log/freeswitch/freeswitch.log
+
+  without-test-switch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv the way its docs do
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run the documented commands that need no test switch
+        run: python3 scripts/check_docs_commands.py --no-bench ${{ github.event_name == 'schedule' && '--remote' || '' }}

@@ -21,9 +21,20 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   to migrating from PJSUA2. Pages that repeat the README take its sections at build time, so
   the two never disagree. Every push builds it strictly, and `main` deploys it to GitHub Pages.
   The PyPI page links it as the Documentation URL from the next release.
+- Two tutorials on the docs site, making and receiving calls and an IVR with DTMF, and a
+  Troubleshooting section in Get started, headed by the messages a reader sees.
+- `scripts/check_docs_commands.py` runs the commands the docs show and checks their output
+  against the page, including the hint each common mistake prints. The docs-commands workflow
+  runs it on fresh Linux and macOS machines for every pull request that touches the docs or the
+  examples, and every night.
 
 ### Changed
 
+- The examples work against any SIP server, not only the local test switch: they pin loopback
+  only for a local domain, turn on STUN for any other, and call only the addresses the reader
+  names (`SIP_DIAL`, `TRANSFER_TO`) outside the test switch. A failed registration, call or
+  transfer ends with one line saying what to check, and a call that received no audio says so.
+  Their docstrings run them with `uv run examples/...` from the repository root.
 - docs/TRANSFER.md: when a peer does not support `Replaces`, the fallback is `Call.bridge()`,
   not an audio pump in Python.
 - The README opens with what the package is and how it differs from Python wrappers that drive
