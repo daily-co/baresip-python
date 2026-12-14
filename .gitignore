@@ -24,3 +24,7 @@ bench/certs/
 
 # The docs site build (mkdocs build)
 site/
+
+# Written by examples/04_answer_wav_bot.py in the folder it runs from
+greeting.wav
+recording.wav

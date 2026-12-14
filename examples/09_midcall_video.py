@@ -26,8 +26,8 @@ succeeding. No callbacks, no renegotiation code.
 Two instances make a self-contained demo (a switch in the middle would
 need video support of its own — the bundled FreeSWITCH bench has none):
 
-    SIP_LISTEN=127.0.0.1:5070 python 09_midcall_video.py
-    SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 python 09_midcall_video.py
+    SIP_LISTEN=127.0.0.1:5070 uv run examples/09_midcall_video.py
+    SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run examples/09_midcall_video.py
 
 Watch the second terminal: video frames flow only between "adding
 video" and "removing video". Against a registrar, use SIP_USER /
@@ -51,12 +51,14 @@ sent until it lands. ``set_video_direction`` (and the ``add_video`` /
 import asyncio
 import logging
 import os
+import sys
 
 from baresip import (
     Account,
     BaresipError,
     CallState,
     Config,
+    RegistrationError,
     Runtime,
     UserAgent,
     VideoNotActive,
@@ -64,6 +66,11 @@ from baresip import (
 )
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15060")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Registered calls only: behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
 USER = os.environ.get("SIP_USER", "alice")
 PASSWORD = os.environ.get("SIP_PASS", "")
 DIAL = os.environ.get("SIP_DIAL")
@@ -151,7 +158,7 @@ async def main():
     if LISTEN:
         domain = LISTEN
     conf = Config(
-        net_interface="127.0.0.1" if LISTEN else None,
+        net_interface="127.0.0.1" if LISTEN or LOCAL else None,
         video_size=(W, H),
         video_fps=15.0,
         extra_config_text=f"sip_listen {LISTEN}\n" if LISTEN else "",
@@ -167,10 +174,11 @@ async def main():
                 password=PASSWORD,
                 domain=domain,
                 reg_interval=0 if LISTEN else 600,
+                extra_params=() if LISTEN else NAT,
             ),
         )
         if not LISTEN:
-            await ua.register()
+            await register(ua)
 
         if DIAL:
             # Caller: audio-only on the wire, but the video stream is
@@ -216,6 +224,23 @@ async def main():
                 task.cancel()
     finally:
         await runtime.close()
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
 
 
 if __name__ == "__main__":

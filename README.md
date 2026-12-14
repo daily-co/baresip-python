@@ -81,14 +81,16 @@ make bench-up
 The examples are the tutorial, written to be read in order. Each is self-contained and
 heavily commented. They take their settings from environment variables, listed in each
 example's docstring; the account ones (`SIP_USER`, `SIP_PASS`, `SIP_DOMAIN`) default to the
-bench. Examples 11 and 12 need neither the bench nor any setting.
+bench. Examples 11 and 12 need neither the bench nor any setting. `uv run examples/...` runs an
+example against the release on PyPI, which its first lines name; after building from source,
+`uv run python examples/...` runs it against your build instead.
 
 **[01 — register](examples/01_register.py).** The core lifecycle: one `Runtime` per process
 (it owns the SIP thread), a `UserAgent` bound to an `Account`, `register()`, a clean
 shutdown. Re-registration is automatic while it runs.
 
 ```
-uv run python examples/01_register.py
+uv run examples/01_register.py
 ```
 
 **[02 — dial](examples/02_dial.py).** An outbound call to the echo service and a call that
@@ -96,7 +98,7 @@ fails: `dial()`, `wait_established()`, custom INVITE headers, and telephony outc
 typed exceptions (`CallBusy`, `CallDeclined`, ...) instead of error codes.
 
 ```
-uv run python examples/02_dial.py
+uv run examples/02_dial.py
 ```
 
 **[03 — programmatic audio](examples/03_echo_aumem.py).** The `aumem` driver, the shape a
@@ -104,7 +106,7 @@ voice agent needs: `call.audio.read()` returns the far end's PCM, `call.audio.wr
 queues yours — plain bytes, no sound card, no files.
 
 ```
-uv run python examples/03_echo_aumem.py
+uv run examples/03_echo_aumem.py
 ```
 
 **[04 — answer + WAV bot](examples/04_answer_wav_bot.py).** A bot with zero custom audio
@@ -112,7 +114,7 @@ code: answer an incoming call, play a greeting from a WAV file, record the calle
 drivers as pure configuration. Have the bench call the bot from a second terminal:
 
 ```
-uv run python examples/04_answer_wav_bot.py
+uv run examples/04_answer_wav_bot.py
 docker exec baresip-bench-freeswitch fs_cli -x "originate user/1001 &echo()"
 ```
 
@@ -120,8 +122,8 @@ docker exec baresip-bench-freeswitch fs_cli -x "originate user/1001 &echo()"
 a mini-IVR (press 1 for a tone, 2 to hang up), a second as the caller that presses the keys.
 
 ```
-uv run python examples/05_dtmf_ivr.py
-SIP_USER=1002 SIP_PASS=bench1234 uv run python examples/05_dtmf_ivr.py sip:1001@127.0.0.1:15060
+uv run examples/05_dtmf_ivr.py
+SIP_USER=1002 SIP_PASS=bench1234 uv run examples/05_dtmf_ivr.py sip:1001@127.0.0.1:15060
 ```
 
 **[06 — softphone](examples/06_softphone.py).** Real speakers-and-microphone audio: the
@@ -131,7 +133,7 @@ to send DTMF, received digits are printed, `h` hangs up. Dialing the bench's ech
 lets you hear yourself — use a headset, there is no echo cancellation.
 
 ```
-SIP_DIAL=sip:9196@127.0.0.1:15060 uv run python examples/06_softphone.py
+SIP_DIAL=sip:9196@127.0.0.1:15060 uv run examples/06_softphone.py
 ```
 
 **[07 — warm transfer](examples/07_warm_transfer.py).** The receptionist pattern: answer a
@@ -141,8 +143,8 @@ bot, then call it with the softphone example from a second terminal (the caller 
 the bot bridged through the switch — see the example's docstring):
 
 ```
-SIP_USER=1001 SIP_PASS=bench1234 uv run python examples/07_warm_transfer.py
-SIP_USER=1002 SIP_DIAL=sip:1001@127.0.0.1:15060 uv run python examples/06_softphone.py
+SIP_USER=1001 SIP_PASS=bench1234 uv run examples/07_warm_transfer.py
+SIP_USER=1002 SIP_DIAL=sip:1001@127.0.0.1:15060 uv run examples/06_softphone.py
 ```
 
 **[08 — video call](examples/08_video_call.py).** Your camera on a VP8 call, the far end's
@@ -152,8 +154,8 @@ on first run. Add `AUDIO_DRIVER=coreaudio` (macOS) or `alsa` (Linux) for a full 
 softphone with real microphone and speakers:
 
 ```
-SIP_LISTEN=127.0.0.1:5070 uv run python examples/08_video_call.py
-SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run python examples/08_video_call.py
+SIP_LISTEN=127.0.0.1:5070 uv run examples/08_video_call.py
+SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run examples/08_video_call.py
 ```
 
 **[09 — mid-call video](examples/09_midcall_video.py).** A call that starts audio-only and
@@ -164,8 +166,8 @@ beyond `answer(video=True)`: the stack accepts the offer by itself. Two instance
 example 08:
 
 ```
-SIP_LISTEN=127.0.0.1:5070 uv run python examples/09_midcall_video.py
-SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run python examples/09_midcall_video.py
+SIP_LISTEN=127.0.0.1:5070 uv run examples/09_midcall_video.py
+SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run examples/09_midcall_video.py
 ```
 
 **[10 — encrypted calls](examples/10_encrypted_call.py).** SRTP with one account setting,
@@ -174,7 +176,7 @@ and a call that reports what it got. Answer calls and follow each caller's offer
 the SRTP keys stay private:
 
 ```
-SIP_CA_FILE=bench/certs/cert.pem uv run python examples/10_encrypted_call.py
+SIP_CA_FILE=bench/certs/cert.pem uv run examples/10_encrypted_call.py
 docker exec baresip-bench-freeswitch fs_cli -x "originate {rtp_secure_media=mandatory}user/1001 &echo()"
 ```
 
@@ -184,7 +186,7 @@ ask again. It plays the bot, the caller's phone and the agent desk in one proces
 server:
 
 ```
-uv run python examples/11_transfer_with_context.py
+uv run examples/11_transfer_with_context.py
 ```
 
 **[12 — bridged transfer](examples/12_bridged_transfer.py).** A bot hands a caller to a human
@@ -193,7 +195,7 @@ out a transfer request. The bot forwards DTMF across the bridge and hangs up one
 other ends. It plays the caller, the bot and the agent in one process, with no server:
 
 ```
-uv run python examples/12_bridged_transfer.py
+uv run examples/12_bridged_transfer.py
 ```
 
 ## Audio and device selection

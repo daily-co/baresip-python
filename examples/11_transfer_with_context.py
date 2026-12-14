@@ -30,7 +30,7 @@ server:
   the header names in ``Config(expose_headers=...)``: a received header
   is only exposed when asked for.
 
-    python 11_transfer_with_context.py
+    uv run examples/11_transfer_with_context.py
 
 Against a real platform only the bot's part is yours; whether the context
 arrives is up to the party being transferred. See docs/TRANSFER.md.

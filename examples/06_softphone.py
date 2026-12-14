@@ -17,11 +17,11 @@ open speakers feed the far end back to itself.
 
 Register and wait for a call (the first one is answered automatically):
 
-    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 python 06_softphone.py
+    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 uv run examples/06_softphone.py
 
 Or dial out instead by naming a target:
 
-    SIP_DIAL=sip:9196@127.0.0.1:15060 python 06_softphone.py
+    SIP_DIAL=sip:9196@127.0.0.1:15060 uv run examples/06_softphone.py
 
 While the call is up, type on stdin:
 
@@ -35,11 +35,32 @@ extension 9196 is an echo service — you should hear yourself back.
 import asyncio
 import os
 import platform
+import sys
 
-from baresip import Account, CallState, Config, Event, Runtime, UserAgent
+from baresip import (
+    Account,
+    CallFailed,
+    CallState,
+    Config,
+    Event,
+    RegistrationError,
+    Runtime,
+    UserAgent,
+)
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15060")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
 DRIVER = "coreaudio" if platform.system() == "Darwin" else "alsa"
+# A Linux server or container usually has no sound card, which this example needs.
+NO_SOUND_CARD = DRIVER == "alsa" and not os.path.exists("/dev/snd")
+SOUND_CARD_HINT = (
+    "this machine has no sound card (/dev/snd is missing), and this example plays the call"
+    " on one; examples 03 and 04 need none"
+)
 
 
 async def main():
@@ -50,7 +71,7 @@ async def main():
         audio_driver=DRIVER,
         # The bench lives on loopback, which the stack's interface
         # discovery skips unless pinned. Real SIP domains need no pin.
-        net_interface="127.0.0.1" if DOMAIN.startswith(("127.", "localhost")) else None,
+        net_interface="127.0.0.1" if LOCAL else None,
     )
     await runtime.start(conf)
     try:
@@ -58,15 +79,20 @@ async def main():
             user=os.environ.get("SIP_USER", "1001"),
             password=os.environ.get("SIP_PASS", "bench1234"),
             domain=DOMAIN,
+            extra_params=NAT,
         )
         ua = await UserAgent.create(runtime, account)
-        await ua.register()
+        await register(ua)
 
         target = os.environ.get("SIP_DIAL")
         if target:
             print(f"dialing {target} ...", flush=True)
             call = await ua.dial(target)
-            await call.wait_established()
+            try:
+                await call.wait_established()
+            except CallFailed as exc:
+                hint = f"; {SOUND_CARD_HINT}" if NO_SOUND_CARD else ""
+                sys.exit(f"the call to {target} failed: {exc}{hint}")
         else:
             incoming: asyncio.Queue = asyncio.Queue()
             ua.on_incoming(incoming.put_nowait)
@@ -103,10 +129,41 @@ async def main():
                 if digit in "0123456789*#":
                     await call.send_dtmf(digit)
 
+        check_audio(call)
         await ua.unregister()
         print("bye", flush=True)
     finally:
         await runtime.close()
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
+
+
+def check_audio(call) -> None:
+    """Say so when none of the far end's audio arrived: usually NAT."""
+    stats = call.final_stats
+    if stats is not None and stats.rx_packets == 0 and NO_SOUND_CARD:
+        print(f"no audio arrived: {SOUND_CARD_HINT}", flush=True)
+    elif stats is not None and stats.rx_packets == 0:
+        print(
+            "no audio arrived from the far end; behind a router that is usually NAT, see "
+            "https://daily-co.github.io/baresip-python/get-started/#no-audio-arrived-from-the-far-end",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

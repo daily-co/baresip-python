@@ -136,6 +136,7 @@ bench/certs/wss.pem:
 
 bench-up: bench/certs/wss.pem
 	docker compose -f bench/docker-compose.yml up -d --wait
+	@echo "test switch ready on 127.0.0.1:15060 (TLS on 15061): users 1001 to 1004, password bench1234"
 
 # The image runs freeswitch -nc (no console): container stdout is empty,
 # the real log is the file mod_logfile writes.

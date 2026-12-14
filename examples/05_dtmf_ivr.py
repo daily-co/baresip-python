@@ -24,8 +24,8 @@ driver is for: it is just bytes the program writes.
 
 Defaults match the local FreeSWITCH bench (see bench/README.md):
 
-    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 python 05_dtmf_ivr.py
-    SIP_USER=1002 SIP_PASS=bench1234 python 05_dtmf_ivr.py sip:1001@127.0.0.1:15060
+    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 uv run examples/05_dtmf_ivr.py
+    SIP_USER=1002 SIP_PASS=bench1234 uv run examples/05_dtmf_ivr.py sip:1001@127.0.0.1:15060
 """
 
 import asyncio
@@ -34,12 +34,26 @@ import os
 import struct
 import sys
 
-from baresip import Account, CallState, Config, Event, Runtime, UserAgent
+from baresip import (
+    Account,
+    CallFailed,
+    CallState,
+    Config,
+    Event,
+    RegistrationError,
+    Runtime,
+    UserAgent,
+)
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15060")
-# aumem audio both ways (the default driver); pinned to loopback, where
-# the bench lives.
-CONF = Config(net_interface="127.0.0.1")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
+# aumem audio both ways (the default driver). The stack leaves loopback,
+# where the bench lives, out of its address discovery unless pinned to it.
+CONF = Config(net_interface="127.0.0.1" if LOCAL else None)
 
 
 def tone(rate: int, seconds: float = 1.0, freq: int = 660) -> bytes:
@@ -77,17 +91,24 @@ async def serve(ua) -> None:
     if call.state is not CallState.CLOSED:
         await call.hangup()
     print("call finished", flush=True)
+    check_audio(call)
 
 
 async def press(ua, uri: str) -> None:
     """The caller side: dial the IVR and press its keys."""
     call = await ua.dial(uri)
-    await call.wait_established()
+    try:
+        await call.wait_established()
+    except CallFailed as exc:
+        sys.exit(f"the call to {uri} failed: {exc}")
     print(f"connected to {uri}; pressing 1, then 2", flush=True)
     await call.send_dtmf("1")
     await asyncio.sleep(2)  # long enough to hear the tone come back
     await call.send_dtmf("2")  # asks the IVR to hang up
     await asyncio.sleep(2)
+    if call.state is not CallState.CLOSED:
+        await call.hangup()
+    check_audio(call)
 
 
 async def main():
@@ -98,9 +119,10 @@ async def main():
             user=os.environ.get("SIP_USER", "1001"),
             password=os.environ.get("SIP_PASS", "bench1234"),
             domain=DOMAIN,
+            extra_params=NAT,
         )
         ua = await UserAgent.create(runtime, account)
-        await ua.register()
+        await register(ua)
         if len(sys.argv) > 1:
             await press(ua, sys.argv[1])
         else:
@@ -108,6 +130,34 @@ async def main():
         await ua.unregister()
     finally:
         await runtime.close()
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
+
+
+def check_audio(call) -> None:
+    """Say so when none of the far end's audio arrived: usually NAT."""
+    stats = call.final_stats
+    if stats is not None and stats.rx_packets == 0:
+        print(
+            "no audio arrived from the far end; behind a router that is usually NAT, see "
+            "https://daily-co.github.io/baresip-python/get-started/#no-audio-arrived-from-the-far-end",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

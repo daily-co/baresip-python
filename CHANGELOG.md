@@ -4,6 +4,25 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [Unreleased]
+
+### Added
+
+- Two tutorials on the docs site, making and receiving calls and an IVR with DTMF, and a
+  Troubleshooting section in Get started, headed by the messages a reader sees.
+- `scripts/check_docs_commands.py` runs the commands the docs show and checks their output
+  against the page, including the hint each common mistake prints. The docs-commands workflow
+  runs it on fresh Linux and macOS machines for every pull request that touches the docs or the
+  examples, and every night.
+
+### Changed
+
+- The examples work against any SIP server, not only the local test switch: they pin loopback
+  only for a local domain, turn on STUN for any other, and call only the addresses the reader
+  names (`SIP_DIAL`, `TRANSFER_TO`) outside the test switch. A failed registration, call or
+  transfer ends with one line saying what to check, and a call that received no audio says so.
+  Their docstrings run them with `uv run examples/...` from the repository root.
+
 ## [0.8.2] - 2026-12-14
 
 ### Upgrading from 0.8.1
