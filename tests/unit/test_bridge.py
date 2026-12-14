@@ -163,7 +163,7 @@ async def test_calls_with_different_packet_lengths(legs, ptimes):
         assert now.tx_silence_frames - was.tx_silence_frames <= 5
         # A long frame arrives as three of the other call's at once, which
         # a late tick can push over the bridge's limit: a frame or two.
-        assert now.bridge_dropped_frames <= max(STRAY_FRAMES, 5)
+        assert now.bridge_dropped_frames - was.bridge_dropped_frames <= max(STRAY_FRAMES, 5)
 
 
 async def test_calls_whose_rates_cannot_be_converted_are_not_bridged(legs):
