@@ -8,19 +8,6 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
 
 ### Added
 
-- `examples/12_bridged_transfer.py`: a bot transfers a caller by calling the agent itself and
-  bridging the two calls with `Call.bridge()`, forwarding DTMF and hanging up one call when the
-  other ends. It runs in one process on loopback, with no server.
-- The examples that need no server (`11` and `12`) run in the unit suite.
-- Each example declares its dependency in its first lines (PEP 723 inline script metadata),
-  so `uv run` runs it straight from GitHub, with nothing installed beforehand.
-- A release tag creates a GitHub Release whose notes are that version's CHANGELOG section,
-  taken by `scripts/changelog_section.py`.
-- A docs site, https://daily-co.github.io/baresip-python/: the guides, an API reference
-  generated from the docstrings, a comparison with the other Python SIP libraries, and a guide
-  to migrating from PJSUA2. Pages that repeat the README take its sections at build time, so
-  the two never disagree. Every push builds it strictly, and `main` deploys it to GitHub Pages.
-  The PyPI page links it as the Documentation URL from the next release.
 - Two tutorials on the docs site, making and receiving calls and an IVR with DTMF, and a
   Troubleshooting section in Get started, headed by the messages a reader sees.
 - `scripts/check_docs_commands.py` runs the commands the docs show and checks their output
@@ -35,6 +22,37 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   names (`SIP_DIAL`, `TRANSFER_TO`) outside the test switch. A failed registration, call or
   transfer ends with one line saying what to check, and a call that received no audio says so.
   Their docstrings run them with `uv run examples/...` from the repository root.
+
+## [0.8.2] - 2026-12-14
+
+### Upgrading from 0.8.1
+
+No code has to change. The library is the same as 0.8.1; this release adds wheels for
+CPython 3.15 and new examples and documentation.
+
+### Added
+
+- Wheels for CPython 3.15, on every platform the other versions have.
+- `examples/12_bridged_transfer.py`: a bot transfers a caller by calling the agent itself and
+  bridging the two calls with `Call.bridge()`, forwarding DTMF and hanging up one call when the
+  other ends. It runs in one process on loopback, with no server.
+- The examples that need no server (`11` and `12`) run in the unit suite.
+- Each example declares its dependency in its first lines (PEP 723 inline script metadata),
+  so `uv run` runs it straight from GitHub, with nothing installed beforehand.
+- A release tag creates a GitHub Release whose notes are that version's CHANGELOG section,
+  taken by `scripts/changelog_section.py`.
+- A docs site, https://daily-co.github.io/baresip-python/: the guides, an API reference
+  generated from the docstrings, a comparison with the other Python SIP libraries, and a guide
+  to migrating from PJSUA2. Pages that repeat the README take its sections at build time, so
+  the two never disagree. Every push builds it strictly, and `main` deploys it to GitHub Pages.
+  The PyPI page links it as the Documentation URL.
+
+### Changed
+
+- The wheels are built with cibuildwheel 4.4.0. The installed Linux x86_64 wheels take about
+  8 MB more disk: the newer patchelf pads the bundled OpenSSL and ALSA libraries to 2 MiB
+  segment alignment. The download size and the supported systems (glibc 2.17 and later) are
+  unchanged.
 - docs/TRANSFER.md: when a peer does not support `Replaces`, the fallback is `Call.bridge()`,
   not an audio pump in Python.
 - The README opens with what the package is and how it differs from Python wrappers that drive

@@ -6,7 +6,7 @@ calls: registration, inbound and outbound calls, PCM audio and VP8 video in your
 DTMF, and call transfer. It is the SIP stack behind
 [Pipecat's SIP transport](https://docs.pipecat.ai/api-reference/server/services/transport/sip).
 
-> Current release: `v0.8.1` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
+> Current release: `v0.8.2` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
 > version may break the API, and every break is called out in the CHANGELOG.
 
 ## What this is
@@ -17,7 +17,7 @@ DTMF, and call transfer. It is the SIP stack behind
   The baresip-python wheels contain the stack: [libre](https://github.com/baresip/re)
   and libbaresip are statically linked into the package. `pip install baresip-python` is the
   whole install, with no separate baresip, no system SIP stack and no compiler. Wheels cover
-  Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11–3.14; see
+  Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11–3.15; see
   [Platform support](#platform-support).
 - A **generic** binding: nothing framework-specific inside. Audio can go to/from WAV files
   (baresip's built-in drivers) or to/from your application as raw PCM (the `aumem` driver) —
@@ -394,7 +394,7 @@ among them) that log through loguru.
 
 ## Platform support
 
-Linux (x86_64, aarch64) and macOS 15 or later (Apple Silicon and Intel), CPython 3.11–3.14. On Windows,
+Linux (x86_64, aarch64) and macOS 15 or later (Apple Silicon and Intel), CPython 3.11–3.15. On Windows,
 [WSL2](https://learn.microsoft.com/windows/wsl/) is the supported path for now — the Linux
 build runs there as-is; native Windows support is a design goal the code keeps its door
 open for, but it is not built or tested today.

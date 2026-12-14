@@ -1,6 +1,6 @@
 # baresip-python
 
-> A pip-installable SIP (VoIP) stack for Python, built on baresip, with an asyncio API for making and receiving calls. The wheels contain the baresip stack itself (libre and libbaresip, statically linked), so `pip install baresip-python` is the whole install: no separate baresip program, no system SIP stack, no compiler. Wheels cover Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11 to 3.14; Windows runs it under WSL2. BSD-2-Clause.
+> A pip-installable SIP (VoIP) stack for Python, built on baresip, with an asyncio API for making and receiving calls. The wheels contain the baresip stack itself (libre and libbaresip, statically linked), so `pip install baresip-python` is the whole install: no separate baresip program, no system SIP stack, no compiler. Wheels cover Linux (glibc) on x86_64 and aarch64 and macOS 15 or later, for CPython 3.11 to 3.15; Windows runs it under WSL2. BSD-2-Clause.
 
 It is not a wrapper: Python wrappers for baresip, such as `baresipy` and `python-sip-client`, start a `baresip` program installed separately and drive its console. Pipecat's SIP transport is built on it.
 

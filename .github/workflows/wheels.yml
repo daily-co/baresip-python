@@ -1,10 +1,10 @@
 name: wheels
 
 # Builds the distributable wheel set: manylinux_2_28 x86_64/aarch64 and
-# macOS arm64/x86_64, CPython 3.11-3.13. Static config (module set, per-
+# macOS arm64/x86_64, CPython 3.11-3.15. Static config (module set, per-
 # wheel smoke + linkage audit, images) lives in [tool.cibuildwheel] in
 # pyproject.toml. Runs on demand and on release tags — never per push:
-# four native builds x three interpreters would burn CI minutes without
+# four native builds x five interpreters would burn CI minutes without
 # adding signal (ci.yml already builds and tests every push).
 on:
   workflow_dispatch:
@@ -40,8 +40,10 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - uses: docker/setup-qemu-action@v3
         if: matrix.archs == 'aarch64'
+      # Pinned exactly: a new cibuildwheel brings new build images and
+      # interpreters, so it changes the wheels and is taken on purpose.
       - name: Build wheels
-        run: uvx 'cibuildwheel>=3.2,<4' --output-dir wheelhouse
+        run: uvx 'cibuildwheel==4.4.0' --output-dir wheelhouse
         env:
           CIBW_ARCHS: ${{ matrix.archs }}
       - uses: actions/upload-artifact@v4
