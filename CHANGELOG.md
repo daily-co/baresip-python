@@ -25,9 +25,10 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
 
 ### Changed
 
-- The wheels are built with cibuildwheel 4.4.0. The installed Linux wheels take about 8 MB
-  more disk: the newer patchelf pads the bundled OpenSSL and ALSA libraries to 2 MiB segment
-  alignment. The download size and the supported systems (glibc 2.17 and later) are unchanged.
+- The wheels are built with cibuildwheel 4.4.0. The installed Linux x86_64 wheels take about
+  8 MB more disk: the newer patchelf pads the bundled OpenSSL and ALSA libraries to 2 MiB
+  segment alignment. The download size and the supported systems (glibc 2.17 and later) are
+  unchanged.
 - docs/TRANSFER.md: when a peer does not support `Replaces`, the fallback is `Call.bridge()`,
   not an audio pump in Python.
 - The README opens with what the package is and how it differs from Python wrappers that drive
