@@ -58,6 +58,10 @@ markdown_extensions:
   - pymdownx.highlight
   - pymdownx.inlinehilite
   - pymdownx.superfences
+  # Tutorials include the example files themselves; a missing file fails the build.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
 
 plugins:
   - search
@@ -91,6 +95,9 @@ validation:
 nav:
   - Home: index.md
   - Get started: get-started.md
+  - Tutorials:
+      - Make and receive calls: tutorials/calls.md
+      - An IVR with DTMF: tutorials/ivr.md
   - Guides:
       - Audio: audio.md
       - Call control: calls.md

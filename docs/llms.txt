@@ -7,6 +7,8 @@ It is not a wrapper: Python wrappers for baresip, such as `baresipy` and `python
 ## Docs
 
 - [Get started](https://daily-co.github.io/baresip-python/get-started/): install, the local FreeSWITCH test switch, and twelve runnable examples in reading order
+- [Tutorial: make and receive SIP calls in Python](https://daily-co.github.io/baresip-python/tutorials/calls/): register, dial, handle a busy answer, answer a call with a greeting and record it
+- [Tutorial: a SIP IVR in Python](https://daily-co.github.io/baresip-python/tutorials/ivr/): answer a call, react to DTMF keys, play audio back, and a caller that presses the keys
 - [Audio](https://daily-co.github.io/baresip-python/audio/): PCM to and from Python with the aumem driver, WAV files, sound cards, bridging two calls
 - [Call control](https://daily-co.github.io/baresip-python/calls/): custom SIP headers, why a call ended, RTP timeouts, call context on a transfer, SIP INFO
 - [Transfers and hold](https://daily-co.github.io/baresip-python/TRANSFER/): blind and attended transfer, incoming REFER, hold
