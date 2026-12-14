@@ -34,7 +34,7 @@ no server:
   the agent's phone can show, and bridges the two calls;
 - the **agent** answers and prints the digits it receives.
 
-    python 12_bridged_transfer.py
+    uv run examples/12_bridged_transfer.py
 
 See "Bridging two calls" in the README.
 """

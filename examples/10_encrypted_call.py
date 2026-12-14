@@ -28,30 +28,44 @@ Run without arguments to answer calls, with a SIP URI to place one.
 Against the local FreeSWITCH bench (see bench/README.md):
 
     # Answer whatever arrives, encrypted or not:
-    SIP_CA_FILE=bench/certs/cert.pem python 10_encrypted_call.py
+    SIP_CA_FILE=bench/certs/cert.pem uv run examples/10_encrypted_call.py
     docker exec baresip-bench-freeswitch fs_cli -x \\
         "originate {rtp_secure_media=mandatory}user/1001 &echo()"   # SRTP
     docker exec baresip-bench-freeswitch fs_cli -x "originate user/1001 &echo()"
 
     # Accept only encrypted calls: the second originate above now fails.
-    SIP_ENCRYPTION=srtp SIP_CA_FILE=bench/certs/cert.pem python 10_encrypted_call.py
+    SIP_ENCRYPTION=srtp SIP_CA_FILE=bench/certs/cert.pem uv run examples/10_encrypted_call.py
 
     # Place an encrypted call to the bench's echo service:
     SIP_ENCRYPTION=srtp SIP_USER=1002 SIP_CA_FILE=bench/certs/cert.pem \\
-        python 10_encrypted_call.py "sip:9196@127.0.0.1:15061;transport=tls"
+        uv run examples/10_encrypted_call.py "sip:9196@127.0.0.1:15061;transport=tls"
 """
 
 import asyncio
 import os
 import sys
 
-from baresip import Account, CallFailed, CallState, Config, Event, Runtime, UserAgent
+from baresip import (
+    Account,
+    CallFailed,
+    CallState,
+    Config,
+    Event,
+    RegistrationError,
+    Runtime,
+    UserAgent,
+)
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15061")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
 ENCRYPTION = os.environ.get("SIP_ENCRYPTION", "none")
-# aumem audio both ways (the default driver); pinned to loopback, where
-# the bench lives.
-CONF = Config(net_interface="127.0.0.1")
+# aumem audio both ways (the default driver). The stack leaves loopback,
+# where the bench lives, out of its address discovery unless pinned to it.
+CONF = Config(net_interface="127.0.0.1" if LOCAL else None)
 
 
 def describe(call) -> str:
@@ -97,6 +111,13 @@ async def place_call(ua, uri: str) -> None:
 
 
 async def main():
+    ca_file = os.environ.get("SIP_CA_FILE")
+    if ca_file and not os.path.isfile(ca_file):
+        sys.exit(
+            f"SIP_CA_FILE names no file: {ca_file} (`make bench-up` creates bench/certs/cert.pem)"
+        )
+    if LOCAL and not ca_file:
+        sys.exit("the bench's certificate is self-signed: set SIP_CA_FILE=bench/certs/cert.pem")
     runtime = Runtime()
     await runtime.start(CONF)
     try:
@@ -106,9 +127,10 @@ async def main():
             domain=DOMAIN,
             transport="tls",
             media_encryption=ENCRYPTION,
+            extra_params=NAT,
         )
         ua = await UserAgent.create(runtime, account)
-        await ua.register()
+        await register(ua)
         if len(sys.argv) > 1:
             await place_call(ua, sys.argv[1])
         else:
@@ -116,6 +138,25 @@ async def main():
         await ua.unregister()
     finally:
         await runtime.close()
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif "certificate" in str(exc):
+            hint = "set SIP_CA_FILE to the server's CA certificate"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
 
 
 if __name__ == "__main__":

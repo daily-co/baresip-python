@@ -19,7 +19,7 @@ stack says so with an END_OF_FILE call event and the call carries on.
 
 Defaults match the local FreeSWITCH bench (see bench/README.md):
 
-    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 python 04_answer_wav_bot.py
+    SIP_USER=1001 SIP_PASS=bench1234 SIP_DOMAIN=127.0.0.1:15060 uv run examples/04_answer_wav_bot.py
 
 Then, from another terminal, call the bot back through the bench:
 
@@ -30,11 +30,17 @@ import asyncio
 import math
 import os
 import struct
+import sys
 import wave
 
-from baresip import Account, Config, Event, Runtime, UserAgent
+from baresip import Account, Config, Event, RegistrationError, Runtime, UserAgent
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15060")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
 GREETING, RECORDING = "greeting.wav", "recording.wav"
 
 
@@ -52,10 +58,11 @@ def write_greeting(path: str, seconds: float = 2.0, rate: int = 8000) -> None:
 async def main():
     write_greeting(GREETING)
     runtime = Runtime()
-    # Greeting out, recording in; pinned to loopback, where the bench lives.
+    # Greeting out, recording in. The stack leaves loopback, where the bench
+    # lives, out of its address discovery unless pinned to it.
     await runtime.start(
         Config(
-            net_interface="127.0.0.1",
+            net_interface="127.0.0.1" if LOCAL else None,
             audio_source=f"aufile,{GREETING}",
             audio_player=f"aufile,{RECORDING}",
         )
@@ -65,9 +72,10 @@ async def main():
             user=os.environ.get("SIP_USER", "1001"),
             password=os.environ.get("SIP_PASS", "bench1234"),
             domain=DOMAIN,
+            extra_params=NAT,
         )
         ua = await UserAgent.create(runtime, account)
-        await ua.register()
+        await register(ua)
 
         incoming: asyncio.Queue = asyncio.Queue()
         ua.on_incoming(incoming.put_nowait)
@@ -92,6 +100,7 @@ async def main():
         except TimeoutError:
             await call.hangup()
             print("time is up, hanging up", flush=True)
+        check_audio(call)
 
         await ua.unregister()
     finally:
@@ -99,6 +108,34 @@ async def main():
 
     with wave.open(RECORDING, "rb") as w:
         print(f"recorded {w.getnframes() / w.getframerate():.1f} s into {RECORDING}", flush=True)
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
+
+
+def check_audio(call) -> None:
+    """Say so when none of the far end's audio arrived: usually NAT."""
+    stats = call.final_stats
+    if stats is not None and stats.rx_packets == 0:
+        print(
+            "no audio arrived from the far end; behind a router that is usually NAT, see "
+            "https://daily-co.github.io/baresip-python/get-started/#no-audio-arrived-from-the-far-end",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

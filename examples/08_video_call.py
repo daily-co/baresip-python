@@ -22,8 +22,8 @@ Two instances make a self-contained video call, talking directly to
 each other (a switch in the middle would need video support of its own
 — the bundled FreeSWITCH bench has none and declines video):
 
-    SIP_LISTEN=127.0.0.1:5070 python 08_video_call.py
-    SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 python 08_video_call.py
+    SIP_LISTEN=127.0.0.1:5070 uv run examples/08_video_call.py
+    SIP_LISTEN=127.0.0.1:5072 SIP_DIAL=sip:alice@127.0.0.1:5070 uv run examples/08_video_call.py
 
 (127.x binds mark the local demo; bind 0.0.0.0 to take calls from other
 machines — the loopback pin then stays off so real interfaces work.)
@@ -31,8 +31,8 @@ machines — the loopback pin then stays off so real interfaces work.)
 Each window then shows the other side's camera. Against a real,
 video-capable SIP service, register instead:
 
-    SIP_USER=1001 SIP_PASS=secret SIP_DOMAIN=sip.example.com python 08_video_call.py
-    SIP_DIAL=sip:someone@sip.example.com python 08_video_call.py   # or dial out
+    SIP_USER=1001 SIP_PASS=secret SIP_DOMAIN=sip.example.com uv run examples/08_video_call.py
+    SIP_DIAL=sip:someone@sip.example.com uv run examples/08_video_call.py   # or dial out
 
 Environment:
 
@@ -63,10 +63,25 @@ import logging
 import os
 import platform
 import signal
+import sys
 
-from baresip import Account, Config, Event, Runtime, UserAgent, VideoNotActive, VideoRestarted
+from baresip import (
+    Account,
+    Config,
+    Event,
+    RegistrationError,
+    Runtime,
+    UserAgent,
+    VideoNotActive,
+    VideoRestarted,
+)
 
 DOMAIN = os.environ.get("SIP_DOMAIN", "127.0.0.1:15060")
+# The local FreeSWITCH test switch (bench/README.md) answers on loopback.
+LOCAL = DOMAIN.startswith(("127.", "localhost"))
+# Registered calls only: behind a home or office router, STUN finds the public address the far
+# end has to send audio to. The test switch is on this machine and needs none.
+NAT = () if LOCAL else ("medianat=stun", "stunserver=stun:stun.l.google.com:19302")
 USER = os.environ.get("SIP_USER", "alice")
 PASSWORD = os.environ.get("SIP_PASS", "")
 DIAL = os.environ.get("SIP_DIAL")
@@ -222,10 +237,11 @@ async def main():
                 domain=domain,
                 reg_interval=0 if LISTEN else 600,
                 transport=TRANSPORT,
+                extra_params=() if LISTEN else NAT,
             ),
         )
         if not LISTEN:
-            await ua.register()
+            await register(ua)
 
         if DIAL:
             call = await ua.dial(DIAL, video=True)
@@ -322,6 +338,23 @@ async def main():
                 await task
     finally:
         await runtime.close()
+
+
+# When something goes wrong, say what to check instead of printing a traceback.
+
+
+async def register(ua) -> None:
+    """Register, or exit saying what to check."""
+    try:
+        await ua.register()
+    except RegistrationError as exc:
+        if exc.status in (401, 403, 407):
+            hint = "check SIP_USER and SIP_PASS"
+        elif LOCAL:
+            hint = "is the test switch running? `make bench-up` in the repository starts it"
+        else:
+            hint = "check SIP_DOMAIN, and that this machine can reach it"
+        sys.exit(f"could not register with {DOMAIN} ({exc}): {hint}")
 
 
 if __name__ == "__main__":
