@@ -19,11 +19,14 @@ unless --remote is given, so a pull request checks its own examples.
 import argparse
 import os
 import platform
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -168,32 +171,57 @@ def localize(cmd: str, remote: bool, outside: str | None = None) -> str:
     return cmd if remote else cmd.replace(RAW, "")
 
 
-def start(cmd: str, cwd: Path | str = ROOT) -> subprocess.Popen:
-    return subprocess.Popen(
-        cmd, shell=True, cwd=cwd, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )  # fmt: skip
+class Running:
+    """A command in its own process group, its output read as it comes."""
 
+    def __init__(self, cmd: str, cwd: Path | str = ROOT):
+        self.proc = subprocess.Popen(
+            cmd, shell=True, cwd=cwd, text=True, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )  # fmt: skip
+        self.lines: queue.Queue[str | None] = queue.Queue()
+        self.seen: list[str] = []
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
-def wait_for(proc: subprocess.Popen, line: str, seen: list[str]) -> bool:
-    deadline = time.monotonic() + TIMEOUT
-    while time.monotonic() < deadline:
-        out = proc.stdout.readline()
-        if not out:
-            return False
-        seen.append(out)
-        if line in out:
-            return True
-    return False
+    def _read(self):
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
 
+    def wait_for(self, text: str) -> bool:
+        """Wait until the command prints a line containing ``text``."""
+        deadline = time.monotonic() + TIMEOUT
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                line = self.lines.get(timeout=left)
+            except queue.Empty:
+                break
+            if line is None:
+                return False
+            self.seen.append(line)
+            if text in line:
+                return True
+        return False
 
-def finish(proc: subprocess.Popen, seen: list[str]) -> tuple[str, int]:
-    try:
-        rest, _ = proc.communicate(timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        rest, _ = proc.communicate()
-    return "".join(seen) + rest, proc.returncode
+    def finish(self) -> tuple[str, int]:
+        """Wait for the command to end, or kill it: its output and exit status."""
+        try:
+            self.proc.wait(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self.seen.append(f"[still running after {TIMEOUT} s, killed]\n")
+        # The shell may have left its children running; they hold the output open.
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+        self.reader.join(timeout=5)
+        while not self.lines.empty():
+            line = self.lines.get_nowait()
+            if line is not None:
+                self.seen.append(line)
+        return "".join(self.seen), self.proc.returncode
 
 
 def run(step: Step, remote: bool) -> list[str]:
@@ -209,18 +237,16 @@ def run(step: Step, remote: bool) -> list[str]:
                     problems.append(f"{step.page} does not show the output line {line!r}")
 
     outside = tempfile.mkdtemp() if step.outside_clone else None
-    proc = start(localize(step.cmd, remote, outside), cwd=outside or ROOT)
-    seen: list[str] = []
+    main = Running(localize(step.cmd, remote, outside), cwd=outside or ROOT)
     other = ""
     if step.then:
-        if not wait_for(proc, step.ready, seen):
+        if not main.wait_for(step.ready):
             problems.append(f"never printed {step.ready!r}")
         else:
-            helper = start(localize(step.then, remote))
-            other, code = finish(helper, [])
+            other, code = Running(localize(step.then, remote)).finish()
             if code != 0:
                 problems.append(f"`{step.then}` exited {code}:\n{other}")
-    output, code = finish(proc, seen)
+    output, code = main.finish()
     if outside:
         shutil.rmtree(outside, ignore_errors=True)
 
