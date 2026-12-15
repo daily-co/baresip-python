@@ -4,6 +4,8 @@
 # PyPI accepts this workflow through Trusted Publishing (environment
 # pypi-mcp); the registry accepts it through GitHub's OIDC token, which
 # proves the run belongs to the daily-co organization. No secrets exist.
+# Both jobs can mint those tokens, so every action they run is pinned by
+# commit.
 
 name: mcp-release
 
@@ -25,8 +27,12 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: The tag points at a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       - name: The tag, the package and server.json name the same version
         working-directory: mcp
         run: |
@@ -45,7 +51,7 @@ jobs:
         working-directory: mcp
       - run: uv build -o dist
         working-directory: mcp
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: mcp/dist
 
@@ -59,7 +65,7 @@ jobs:
       run:
         working-directory: mcp
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Download and verify mcp-publisher
         run: |

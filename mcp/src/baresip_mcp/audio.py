@@ -28,11 +28,22 @@ SOUND_THRESHOLD_DBFS = -45.0
 # frequency. Speech never comes close; a sine through G.711 stays above it.
 TONE_PURITY = 0.8
 
+# The lowest tone found: a 20 ms frame must hold three of its cycles.
+MIN_TONE_HZ = 200
+
 # The shortest tone reported, so a vowel that happens to be pure for a
 # frame or two is not mistaken for one.
 MIN_TONE_S = 0.1
 
 FULL_SCALE = 32767
+
+
+def max_tone_hz(sample_rate: int) -> int:
+    """The highest tone a call at this rate carries and the analysis measures well.
+
+    3440 Hz on an 8 kHz call, the top of the telephone band.
+    """
+    return int(sample_rate * 0.43)
 
 
 def tone(
@@ -65,6 +76,57 @@ def tone(
     return out.tobytes()
 
 
+def _wav_format(f) -> tuple[int, int, int, int]:
+    """Read a WAV header up to its sample data.
+
+    Returns the format (channels, sample rate, bytes per sample) and the
+    length of the sample data, with the file positioned at its start. Read
+    here rather than with the ``wave`` module, which takes the extensible
+    header of 24-bit and multichannel files only from Python 3.12 on.
+    """
+    if f.read(4) != b"RIFF" or (f.read(4), f.read(4))[1] != b"WAVE":
+        raise ValueError("not a WAV file")
+    fmt = None
+    while True:
+        head = f.read(8)
+        if len(head) < 8:
+            raise ValueError("no sample data")
+        chunk, size = head[:4], int.from_bytes(head[4:], "little")
+        if chunk == b"fmt ":
+            body = f.read(size + size % 2)
+            tag = int.from_bytes(body[0:2], "little")
+            if tag == 0xFFFE and len(body) >= 26:  # extensible: the real tag leads the GUID
+                tag = int.from_bytes(body[24:26], "little")
+            if tag != 1:
+                raise ValueError("not integer PCM (it may be compressed or floating point)")
+            channels = int.from_bytes(body[2:4], "little")
+            rate = int.from_bytes(body[4:8], "little")
+            width = int.from_bytes(body[14:16], "little") // 8
+            if not channels or not rate or width not in (1, 2, 3, 4):
+                raise ValueError("an unsupported sample format")
+            fmt = (channels, rate, width)
+        elif chunk == b"data":
+            if fmt is None:
+                raise ValueError("sample data before the format")
+            return (*fmt, size)
+        else:
+            f.seek(size + size % 2, 1)
+
+
+def wav_seconds(path: Path) -> float:
+    """How long a PCM WAV file plays, read from its header alone.
+
+    Raises:
+        ValueError: the file is not integer PCM WAV.
+    """
+    with open(path, "rb") as f:
+        try:
+            channels, rate, width, size = _wav_format(f)
+        except ValueError as exc:
+            raise ValueError(f"{path} is not a PCM WAV file: {exc}") from None
+    return size / (channels * rate * width)
+
+
 def read_wav(path: Path) -> tuple[array, int]:
     """Read a PCM WAV file as mono 16-bit samples.
 
@@ -77,21 +139,20 @@ def read_wav(path: Path) -> tuple[array, int]:
     Raises:
         ValueError: the file is not integer PCM WAV.
     """
-    try:
-        with wave.open(str(path), "rb") as w:
-            width = w.getsampwidth()
-            channels = w.getnchannels()
-            rate = w.getframerate()
-            data = w.readframes(w.getnframes())
-    except wave.Error as exc:
-        raise ValueError(f"{path} is not a PCM WAV file: {exc}") from exc
+    with open(path, "rb") as f:
+        try:
+            channels, rate, width, size = _wav_format(f)
+        except ValueError as exc:
+            raise ValueError(f"{path} is not a PCM WAV file: {exc}") from None
+        data = f.read(size)
+    data = data[: len(data) - len(data) % (width * channels)]
 
     if width == 1:  # unsigned 8-bit
         samples = array("h", ((b - 128) << 8 for b in data))
     elif width == 2:
         samples = array("h")
         samples.frombytes(data)
-    elif width in (3, 4):  # keep the top 16 bits
+    else:  # keep the top 16 bits
         samples = array(
             "h",
             (
@@ -99,8 +160,6 @@ def read_wav(path: Path) -> tuple[array, int]:
                 for i in range(0, len(data), width)
             ),
         )
-    else:
-        raise ValueError(f"{path}: unsupported sample width of {width} bytes")
     return to_mono(samples, channels), rate
 
 
@@ -146,8 +205,8 @@ def to_channels(samples: array, channels: int) -> array:
 
 
 def write_wav(path: Path, samples: array, sample_rate: int) -> None:
-    """Write mono 16-bit samples as a WAV file."""
-    with wave.open(str(path), "wb") as w:
+    """Write mono 16-bit samples as a new WAV file; an existing file is never replaced."""
+    with open(path, "xb") as f, wave.open(f, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(sample_rate)
@@ -199,7 +258,7 @@ class Tone:
     """A pure tone found in received audio.
 
     Parameters:
-        frequency_hz: Its frequency, to within a few hertz.
+        frequency_hz: Its frequency, to within about 1%.
         level_dbfs: Its RMS level in dB below full scale.
         start_s: When it began, in seconds from the start of the audio.
         duration_s: How long it lasted.

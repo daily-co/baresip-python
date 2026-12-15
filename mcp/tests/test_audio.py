@@ -127,3 +127,57 @@ def test_read_wav_refuses_other_files(tmp_path):
     path.write_bytes(b"not a wav")
     with pytest.raises(ValueError, match="not a PCM WAV"):
         audio.read_wav(path)
+
+
+def test_frequency_estimates_across_the_telephone_band():
+    for frequency in (200, 300, 1004, 2600, 3400):
+        found = audio.analyze(samples_of(audio.tone(frequency, 0.5, 8000)), 8000).tones
+        assert len(found) == 1 and abs(found[0].frequency_hz - frequency) <= 0.01 * frequency
+    assert audio.max_tone_hz(8000) == 3440
+
+
+def test_extensible_wav_is_read_on_every_python(tmp_path):
+    """24-bit and multichannel files carry WAVE_FORMAT_EXTENSIBLE, which the wave
+    module only reads from Python 3.12."""
+    mono = samples_of(audio.tone(800, 0.25, 48000))
+    data = b"".join((s << 8).to_bytes(3, "little", signed=True) * 2 for s in mono)
+    fmt = (
+        (0xFFFE).to_bytes(2, "little")
+        + (2).to_bytes(2, "little")
+        + (48000).to_bytes(4, "little")
+        + (48000 * 6).to_bytes(4, "little")
+        + (6).to_bytes(2, "little")
+        + (24).to_bytes(2, "little")
+        + (22).to_bytes(2, "little")
+        + (24).to_bytes(2, "little")
+        + (3).to_bytes(4, "little")
+        + (1).to_bytes(2, "little")
+        + bytes.fromhex("000000001000800000aa00389b71")
+    )
+    body = b"WAVE" + b"fmt " + len(fmt).to_bytes(4, "little") + fmt
+    body += b"LIST" + (4).to_bytes(4, "little") + b"INFO"  # a chunk to skip
+    body += b"data" + len(data).to_bytes(4, "little") + data
+    path = tmp_path / "ext.wav"
+    path.write_bytes(b"RIFF" + len(body).to_bytes(4, "little") + body)
+    assert audio.wav_seconds(path) == 0.25
+    samples, rate = audio.read_wav(path)
+    assert rate == 48000 and len(samples) == len(mono)
+    assert abs(audio.analyze(samples, rate).tones[0].frequency_hz - 800) <= 8
+
+
+def test_float_wav_is_refused(tmp_path):
+    fmt = (3).to_bytes(2, "little") + (1).to_bytes(2, "little") + (8000).to_bytes(4, "little")
+    fmt += (32000).to_bytes(4, "little") + (4).to_bytes(2, "little") + (32).to_bytes(2, "little")
+    body = b"WAVE" + b"fmt " + len(fmt).to_bytes(4, "little") + fmt + b"data" + bytes(4)
+    path = tmp_path / "float.wav"
+    path.write_bytes(b"RIFF" + len(body).to_bytes(4, "little") + body)
+    with pytest.raises(ValueError, match="not integer PCM"):
+        audio.wav_seconds(path)
+
+
+def test_write_wav_never_replaces_a_file(tmp_path):
+    path = tmp_path / "taken.wav"
+    path.write_bytes(b"keep")
+    with pytest.raises(FileExistsError):
+        audio.write_wav(path, array("h", [0, 1]), 8000)
+    assert path.read_bytes() == b"keep"

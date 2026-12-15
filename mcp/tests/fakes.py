@@ -13,7 +13,15 @@ Each fake call echoes the audio written to it back as received audio when
 import asyncio
 from types import SimpleNamespace
 
-from baresip import CallBusy, CallState, CloseCause, Event, TransferFailed
+from baresip import (
+    CallBusy,
+    CallState,
+    CallTimeout,
+    CloseCause,
+    Event,
+    NoLocalAddressError,
+    TransferFailed,
+)
 
 RATE = 8000
 FRAME_BYTES = RATE * 2 // 50  # 20 ms of mono 16-bit
@@ -22,6 +30,7 @@ FRAME_BYTES = RATE * 2 // 50  # 20 ms of mono 16-bit
 class FakeAudio:
     def __init__(self, echo: bool):
         self.echo = echo
+        self.stalled = False  # takes no audio, like a call on hold
         self.active = False
         self.rx = bytearray()
         self.sent = bytearray()
@@ -42,6 +51,8 @@ class FakeAudio:
         )
 
     def write(self, pcm) -> int:
+        if self.stalled:
+            return 0
         chunk = bytes(pcm[: FRAME_BYTES * 2])
         self.sent += chunk
         if self.echo:
@@ -108,6 +119,9 @@ class FakeCall:
 
     async def wait_established(self, timeout: float = 30):
         await asyncio.sleep(0)
+        if self.outcome == "ring":  # nobody answers
+            await asyncio.sleep(timeout)
+            raise CallTimeout("no answer")
         if self.outcome == "busy":
             self.close(CloseCause.REJECTED, "486 Busy Here")
             raise CallBusy("call failed: 486 Busy Here")
@@ -152,6 +166,9 @@ class FakeUA:
         self._incoming.append(callback)
 
     async def dial(self, uri: str, headers=None):
+        await asyncio.sleep(0.01)  # the INVITE goes out through the SIP thread
+        if "unreachable" in uri:
+            raise NoLocalAddressError("no local address can reach 10.255.0.1")
         call = FakeCall(uri, CallState.OUTGOING, self.next_outcome, self.next_echo)
         call.dial_headers = headers
         self.calls.append(call)

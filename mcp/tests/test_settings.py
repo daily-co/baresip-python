@@ -90,3 +90,39 @@ def test_allowlist_matches_the_uri_or_its_user():
     assert s.allows("sip:anyone@lab.example.com")
     assert not s.allows("sip:+19005550001@pbx.example.com")
     assert not s.allows("sip:anyone@lab.example.com.evil.org")
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "sip:+15550000@attacker.example",  # a number pattern stays on the account's server
+        "sip:x@attacker.example;a=@lab.example.com",  # * never reaches past the @
+        "sip:x@attacker.example?h=@lab.example.com",
+        "sips:x@lab.example.com",  # the scheme is part of the pattern
+    ],
+)
+def test_allowlist_cannot_be_bypassed(uri):
+    s = Settings.from_env({**BASE, "BARESIP_MCP_ALLOW": "+1555*,sip:*@lab.example.com"})
+    assert not s.allows(uri)
+
+
+def test_allowlist_ignores_parameters_and_case_of_the_host():
+    s = Settings.from_env({**BASE, "BARESIP_MCP_ALLOW": "sip:*@Lab.Example.com"})
+    assert s.allows("sip:x@lab.example.com;transport=tcp")
+
+
+@pytest.mark.parametrize("to", ["sip:a@b?Route=%3Csip:evil%3E", "sip:a@b@c", "sip:@host", "a b"])
+def test_destinations_that_are_not_one_plain_address(to):
+    with pytest.raises(SettingsError, match="not a SIP address"):
+        Settings.from_env(BASE).target_uri(to)
+
+
+def test_number_patterns_match_the_registrar_written_as_a_uri():
+    s = Settings.from_env(
+        {
+            **BASE,
+            "SIP_REGISTRAR": "sip:Proxy.example.com;transport=tls",
+            "BARESIP_MCP_ALLOW": "2???",
+        }
+    )
+    assert s.allows("sip:2001@proxy.example.com")

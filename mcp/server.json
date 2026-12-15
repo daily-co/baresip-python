@@ -73,7 +73,7 @@
         },
         {
           "name": "BARESIP_MCP_ALLOW",
-          "description": "Comma-separated patterns every call and transfer must match, such as sip:*@pbx.example.com,+1555*. Empty allows any destination.",
+          "description": "Comma-separated patterns every call and transfer must match. sip:*@pbx.example.com names a host exactly; +1555* or 2??? matches numbers on the account's own server. Empty allows any destination.",
           "isRequired": false,
           "format": "string",
           "isSecret": false

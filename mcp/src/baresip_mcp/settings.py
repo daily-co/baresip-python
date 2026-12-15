@@ -12,6 +12,7 @@ so nothing secret travels through a tool call.
 
 import fnmatch
 import os
+import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +21,8 @@ DEFAULT_STUN_SERVER = "stun:stun.l.google.com:19302"
 
 
 def _default_recordings() -> Path:
-    return Path(tempfile.gettempdir()) / "baresip-mcp"
+    # Per user: the temp directory is shared on Linux.
+    return Path(tempfile.gettempdir()) / f"baresip-mcp-{os.getuid()}"
 
 
 class SettingsError(ValueError):
@@ -137,28 +139,89 @@ class Settings:
             recordings=Path(recordings).expanduser() if recordings else _default_recordings(),
         )
 
+    @property
+    def recordings_shared(self) -> bool:
+        """Whether recordings go to the default folder in the shared temp directory."""
+        return self.recordings == _default_recordings()
+
     def target_uri(self, to: str) -> str:
         """Turn a destination as a person writes it into a SIP URI.
 
         ``sip:`` and ``sips:`` URIs are kept; ``name@host`` gains ``sip:``;
         anything else (an extension or a phone number) is a user at this
         account's domain.
+
+        Raises:
+            SettingsError: the destination is not one plain SIP address: it
+                carries URI headers (``?``), names a second ``@``, or has no user.
         """
         to = to.strip()
         if to.lower().startswith(("sip:", "sips:")):
-            return to
-        if "@" in to:
-            return f"sip:{to}"
-        return f"sip:{to}@{self.domain}"
+            uri = to
+        elif "@" in to:
+            uri = f"sip:{to}"
+        else:
+            uri = f"sip:{to}@{self.domain}"
+        if split_uri(uri) is None:
+            raise SettingsError(
+                f"{to!r} is not a SIP address this phone can call: write a number, an extension, "
+                "user@host or a sip: URI, with no '?' headers."
+            )
+        return uri
 
     def allows(self, uri: str) -> bool:
         """Whether the allowlist lets this server call or transfer to ``uri``.
 
-        Each pattern (``*`` and ``?`` wildcards) is matched against the whole
-        URI and against its user part, so ``+1555*`` and
-        ``sip:*@pbx.example.com`` both work. An empty allowlist allows all.
+        A pattern with an ``@`` is matched against the address without its
+        parameters (``sip:*@pbx.example.com``); ``*`` never reaches past the
+        ``@``, so it matches users, and the host must match as written. A
+        pattern without one (``+1555*``, ``2???``) is matched against the user,
+        and only on this account's own server. An empty allowlist allows all.
         """
         if not self.allow:
             return True
-        user = uri.split(":", 1)[-1].split("@", 1)[0]
-        return any(fnmatch.fnmatchcase(uri, p) or fnmatch.fnmatchcase(user, p) for p in self.allow)
+        parts = split_uri(uri)
+        if parts is None:
+            return False
+        scheme, user, host = parts
+        own_hosts = {_host(self.domain), _host(self.registrar or "")}
+        for pattern in self.allow:
+            if "@" in pattern:
+                p_addr, p_host = pattern.rsplit("@", 1)
+                p_scheme, _, p_user = p_addr.rpartition(":")
+                if (
+                    (p_scheme or "sip") == scheme
+                    and p_host.lower() == host
+                    and fnmatch.fnmatchcase(user, p_user)
+                ):
+                    return True
+            elif host in own_hosts and fnmatch.fnmatchcase(user, pattern):
+                return True
+        return False
+
+
+_URI = re.compile(r"^(sips?):([^@;?:<>\s]+)@([^@;?<>\s]+)(;[^@?<>\s]*)?$", re.IGNORECASE)
+
+
+def split_uri(uri: str) -> tuple[str, str, str] | None:
+    """A SIP URI's scheme, user and host (with any port), or None.
+
+    None for anything but one plain address: no ``?`` headers, one ``@``,
+    parameters only after the host.
+    """
+    m = _URI.match(uri.strip())
+    if m is None:
+        return None
+    return m[1].lower(), m[2], m[3].lower()
+
+
+def _host(value: str) -> str:
+    """The host (with any port) of a domain or proxy setting, lower-cased.
+
+    ``SIP_REGISTRAR`` may be written as a URI, such as
+    ``sip:proxy.example.com;transport=tls``.
+    """
+    value = value.strip().lower()
+    for prefix in ("sips:", "sip:"):
+        value = value.removeprefix(prefix)
+    return value.split(";", 1)[0].strip("<>")

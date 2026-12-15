@@ -12,6 +12,7 @@ import sys
 from contextlib import asynccontextmanager
 from typing import Any
 
+from baresip import BaresipError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
@@ -34,6 +35,11 @@ Typical checks:
 
 Calls are named c1, c2, ... Hang up calls you placed when you are done.
 """
+
+# The longest a tool waits for the phone, inside the 60 s many MCP clients
+# allow a call; dial keeps a few seconds for hanging up an unanswered call.
+MAX_WAIT_S = 55
+MAX_RING_S = 50
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 _REACHES_OUT = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
@@ -59,6 +65,10 @@ def build_server(phone: Phone) -> MCPServer:
             return await coro
         except PhoneError as exc:
             raise ToolError(phone.scrub(str(exc))) from None
+        except (BaresipError, OSError, ValueError, EOFError) as exc:
+            # Anything else reaches the client as a bare "Error executing
+            # tool", with no reason; say what went wrong instead.
+            raise ToolError(phone.scrub(f"{type(exc).__name__}: {exc}")) from None
 
     @server.tool(annotations=_REACHES_OUT)
     async def dial(
@@ -70,11 +80,11 @@ def build_server(phone: Phone) -> MCPServer:
             to: Who to call: a SIP URI (sip:bot@example.com), user@host, or an extension
                 or phone number on the account's own server (1001, +15551234567).
             headers: Extra SIP headers for the INVITE, such as {"X-Test-Case": "refund"}.
-            timeout_s: How long to let it ring, in seconds.
+            timeout_s: How long to let it ring, in seconds, up to 50.
 
         Returns the call id and the outcome: answered, busy, declined, no_answer or failed.
         """
-        return await run(phone.dial(to, headers, min(max(timeout_s, 1), 120)))
+        return await run(phone.dial(to, headers, min(max(timeout_s, 1), MAX_RING_S)))
 
     @server.tool(annotations=_REACHES_OUT)
     async def answer(call_id: str | None = None) -> dict[str, Any]:
@@ -112,8 +122,9 @@ def build_server(phone: Phone) -> MCPServer:
 
         Args:
             call_id: The call.
-            frequency_hz: The tone's frequency. 1004 Hz is the usual telephone test tone.
-            seconds: How long to play it, up to 120.
+            frequency_hz: The tone's frequency: 1004 Hz is the usual telephone test tone.
+                From 200 Hz up to 3440 Hz on an ordinary (8 kHz) phone call.
+            seconds: How long to play it, up to 45.
             level_dbfs: Its RMS level in dB below full scale, from -60 to -3. Levels in
                 the result are RMS too, so a tone that comes back unchanged reads the same.
         """
@@ -124,7 +135,7 @@ def build_server(phone: Phone) -> MCPServer:
         """Play a WAV file into a connected call, and report what came back meanwhile.
 
         Any PCM WAV file works; it is converted to the call's audio format. Returns when
-        it has been played. The longest file is 120 seconds.
+        it has been played. The longest file is 45 seconds.
 
         Args:
             call_id: The call.
@@ -144,7 +155,7 @@ def build_server(phone: Phone) -> MCPServer:
 
         Args:
             call_id: The call.
-            seconds: The longest to record, up to 120.
+            seconds: The longest to record, up to 45. Record again to keep listening.
             stop_after_silence: Stop early once the far end has made a sound and then
                 been quiet this many seconds: right for recording one reply.
         """
@@ -187,9 +198,9 @@ def build_server(phone: Phone) -> MCPServer:
 
         Args:
             call_id: Only this call's events; any call's when omitted.
-            timeout_s: How long to wait, up to 120 seconds.
+            timeout_s: How long to wait, up to 55 seconds.
         """
-        return await run(phone.wait_for_event(call_id, min(max(timeout_s, 0), 120)))
+        return await run(phone.wait_for_event(call_id, min(max(timeout_s, 0), MAX_WAIT_S)))
 
     return server
 

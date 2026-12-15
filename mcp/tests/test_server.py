@@ -262,3 +262,111 @@ async def test_a_phone_that_cannot_start_explains_in_every_tool(phone_kwargs):
     assert ("Missing SIP_PASSWORD" if phone_kwargs == "settings_error" else "403") in text
     assert PASSWORD not in text
     assert "phone_error" in listed
+
+
+async def test_call_defining_headers_are_refused():
+    async with connected() as (client, binding, _):
+        refused = await call(client, "dial", to="1002", headers={"Route": "<sip:evil;lr>"})
+        assert "Route header cannot be set" in refused["error"]
+        smuggled = await call(
+            client, "dial", to="1002", headers={"X-Foo": "a\r\nRoute: <sip:evil;lr>"}
+        )
+        assert "one-line value" in smuggled["error"]
+        bad_name = await call(client, "dial", to="1002", headers={"X Foo": "a"})
+        assert "one-line value" in bad_name["error"]
+        assert binding.ua.calls == []
+
+
+async def test_parallel_dials_respect_the_call_limit():
+    async with connected(max_calls=1) as (client, _, _):
+        results = await asyncio.gather(
+            call(client, "dial", to="1"), call(client, "dial", to="2"), call(client, "dial", to="3")
+        )
+    assert sum(1 for r in results if r.get("connected")) == 1
+    assert sum(1 for r in results if "Already 1 calls" in r.get("error", "")) == 2
+
+
+async def test_one_player_at_a_time():
+    async with connected() as (client, _, _):
+        await call(client, "dial", to="echo")
+        first, second = await asyncio.gather(
+            call(client, "play_tone", call_id="c1", seconds=0.5),
+            call(client, "play_tone", call_id="c1", seconds=0.5),
+        )
+    errors = [r for r in (first, second) if "error" in r]
+    assert len(errors) == 1 and "already playing" in errors[0]["error"]
+
+
+async def test_answer_twice_at_once_answers_once():
+    async with connected() as (client, binding, _):
+        binding.ua.ring()
+        first, second = await asyncio.gather(
+            call(client, "answer", call_id="c1"), call(client, "answer", call_id="c1")
+        )
+    assert sum(1 for r in (first, second) if r.get("state") == "connected") == 1
+
+
+async def test_tone_outside_the_band_is_refused():
+    async with connected() as (client, _, _):
+        await call(client, "dial", to="echo")
+        refused = await call(client, "play_tone", call_id="c1", frequency_hz=50)
+        assert "between 200 and 3440" in refused["error"]
+
+
+async def test_playing_into_a_call_that_takes_no_audio_gives_up(monkeypatch):
+    from baresip_mcp import phone as phone_module
+
+    monkeypatch.setattr(phone_module, "SEND_MARGIN_S", 0.2)
+    async with connected() as (client, binding, _):
+        await call(client, "dial", to="held")
+        binding.ua.calls[0].audio.stalled = True
+        refused = await call(client, "play_tone", call_id="c1", seconds=0.2)
+        assert "stopped taking audio" in refused["error"]
+
+
+async def test_binding_errors_come_back_with_their_reason():
+    async with connected() as (client, _, _):
+        failed = await call(client, "dial", to="sip:x@unreachable.example")
+    assert "NoLocalAddressError: no local address" in failed["error"]
+
+
+async def test_a_cancelled_dial_hangs_the_call_up():
+    binding = FakeBinding()
+    binding.ua.next_outcome = "ring"
+    phone = Phone(
+        settings(), runtime_factory=binding.runtime_factory, ua_factory=binding.ua_factory
+    )
+    await phone.start()
+    task = asyncio.get_running_loop().create_task(phone.dial("1002", timeout=30))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.05)
+    assert binding.ua.calls[0].close_cause.value == "local_hangup"
+    await phone.close()
+
+
+async def test_a_shared_recordings_folder_open_to_others_is_refused(tmp_path, monkeypatch):
+    from baresip_mcp import settings as settings_module
+
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o777)
+    shared.chmod(0o777)
+    monkeypatch.setattr(settings_module, "_default_recordings", lambda: shared)
+    async with connected(recordings=shared) as (client, _, _):
+        await call(client, "dial", to="bot")
+        refused = await call(client, "record_wav", call_id="c1", seconds=0.5)
+    assert "open to them" in refused["error"]
+    assert list(shared.iterdir()) == []
+
+
+async def test_recordings_never_share_a_name(tmp_path):
+    async with connected(recordings=tmp_path) as (client, _, _):
+        await call(client, "dial", to="bot")
+        first, second = await asyncio.gather(
+            call(client, "record_wav", call_id="c1", seconds=0.5),
+            call(client, "record_wav", call_id="c1", seconds=0.5),
+        )
+    assert first["path"] != second["path"]
+    assert len(list(tmp_path.iterdir())) == 2

@@ -62,10 +62,10 @@ Everything is set with environment variables, in the assistant's configuration a
 | `SIP_AUTH_USER` | the user | The login name, when the provider gives one separate from the user. |
 | `BARESIP_MCP_STUN` | Google's public STUN server | How the phone finds its public address behind NAT, so calls from a laptop carry audio. `off` for a SIP server on your own network, or `host:port` for another STUN server. |
 | `BARESIP_MCP_INTERFACE` | automatic | The local address to use, such as `127.0.0.1` for a SIP server on this machine. |
-| `BARESIP_MCP_ALLOW` | any destination | Comma-separated patterns every call and transfer must match, such as `sip:*@pbx.example.com,+1555*`. Each pattern is matched against the whole SIP URI and against the number or name before the `@`. |
+| `BARESIP_MCP_ALLOW` | any destination | Comma-separated patterns every call and transfer must match, with `*` and `?` wildcards. A pattern with an `@`, such as `sip:*@pbx.example.com`, names the host exactly; its wildcards match only the user. A pattern without one, such as `+1555*` or `2???`, matches numbers and extensions on the account's own server only. |
 | `BARESIP_MCP_MAX_CALL_SECS` | `3600` | Every call is hung up after this. |
 | `BARESIP_MCP_MAX_CALLS` | `2` | Calls at once. Further incoming calls are answered busy. |
-| `BARESIP_MCP_RECORDINGS` | a `baresip-mcp` folder in the temp directory | Where recordings are written. |
+| `BARESIP_MCP_RECORDINGS` | a `baresip-mcp-<user id>` folder in the temp directory, private to you | Where recordings are written. |
 | `BARESIP_MCP_LOG` | `WARNING` | Log level. Logs go to stderr, which most assistants keep in a log file. |
 
 The password is read only from the environment and never appears in a tool's result.
@@ -77,20 +77,20 @@ the server after changing a setting.
 
 | Tool | What it does |
 |---|---|
-| `dial` | Calls a SIP URI, `user@host`, or an extension or number on the account's server, and waits for the outcome: answered, busy, declined, no answer or failed. Extra SIP headers can go on the INVITE. |
+| `dial` | Calls a SIP URI, `user@host`, or an extension or number on the account's server, and waits for the outcome: answered, busy, declined, no answer or failed. Extra SIP headers can go on the INVITE, except those that decide where a call goes (`Route`, `To`, `Contact` and the like). |
 | `answer` | Answers an incoming call. |
 | `hangup` | Ends a call; returns how long it lasted and why it ended. |
 | `send_dtmf` | Presses keypad keys. |
-| `play_tone` | Plays a sine wave (1004 Hz by default) and reports the tones that came back while it played. Dialing an echo service and hearing the same frequency back proves audio flows both ways. |
-| `play_wav` | Plays a WAV file of any rate and format, up to 2 minutes. |
+| `play_tone` | Plays a sine wave (1004 Hz by default; 200 to 3440 Hz on an ordinary phone call) and reports the tones that came back while it played. Dialing an echo service and hearing the same frequency back proves audio flows both ways. |
+| `play_wav` | Plays a WAV file of any rate and format, up to 45 seconds. |
 | `record_wav` | Records what the far end sends, for a set time or until it has spoken and gone quiet. Returns the file and what it holds: seconds of sound, when sound began, and any pure tones. |
 | `transfer` | Hands a call over to another destination (a blind transfer). |
 | `list_calls` | Every call since the server started. |
 | `call_status` | One call's state, duration, keys received, and audio quality: packets, loss, jitter and round trip, from the far end's RTCP reports. |
 | `wait_for_event` | Waits for the next event: a call coming in, ringing, answered, a key pressed, a call ended. |
 
-Calls are named `c1`, `c2`, and so on. Tools that wait return within two minutes, so the assistant
-splits longer jobs into several calls.
+Calls are named `c1`, `c2`, and so on. Tools that wait return within 55 seconds, inside the minute
+many assistants allow a tool call, so the assistant splits longer jobs into several calls.
 
 ## Safety
 

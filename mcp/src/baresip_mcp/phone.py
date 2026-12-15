@@ -19,7 +19,9 @@ keeps less than a second, never overflows.
 
 import asyncio
 import logging
+import os
 import re
+import stat
 import time
 from array import array
 from dataclasses import dataclass, field
@@ -43,25 +45,70 @@ from baresip import (
 )
 
 from baresip_mcp import audio
-from baresip_mcp.settings import Settings
+from baresip_mcp.settings import Settings, SettingsError
 
 logger = logging.getLogger("baresip_mcp")
 
 # Received audio kept per call, in seconds: the longest recording plus a margin.
 RX_KEEP_S = 130
 
-# The longest recording, and the longest file or tone that is played.
-MAX_RECORD_S = 120
-MAX_PLAY_S = 120
+# The longest recording, and the longest file or tone that is played. With
+# the work around them, a tool call still finishes within 55 s, inside the
+# 60 s that many MCP clients allow one.
+MAX_RECORD_S = 45
+MAX_PLAY_S = 45
 
 # After playing, how long received audio is still collected: long enough for
 # an echo or a reply tone to come back over a slow path.
 PLAY_TAIL_S = 0.6
 
+# How much longer than the audio itself playing may take before the call is
+# taken to have stopped accepting audio.
+SEND_MARGIN_S = 5
+
 # How many events are kept for wait_for_event when nobody collects them.
 MAX_EVENTS = 1000
 
 _DIGITS = re.compile(r"^[0-9A-D*#]+$")
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9!%'*+._`~-]+$")
+
+# Headers that decide where a call goes or what it is; dial refuses them, so
+# a header cannot route a call past the allowlist.
+_CALL_DEFINING_HEADERS = frozenset(
+    h.lower()
+    for h in (
+        "Via",
+        "v",
+        "From",
+        "f",
+        "To",
+        "t",
+        "Call-ID",
+        "i",
+        "CSeq",
+        "Contact",
+        "m",
+        "Route",
+        "Record-Route",
+        "Max-Forwards",
+        "Content-Length",
+        "l",
+        "Content-Type",
+        "c",
+        "Content-Encoding",
+        "e",
+        "Refer-To",
+        "r",
+        "Referred-By",
+        "b",
+        "Replaces",
+        "Authorization",
+        "Proxy-Authorization",
+        "Require",
+        "Proxy-Require",
+        "Expires",
+    )
+)
 
 
 class _Closed:
@@ -92,6 +139,9 @@ class CallRecord:
     rx: array = field(default_factory=lambda: array("h"))
     rx_rate: int = 0
     rx_base: int = 0  # absolute index of rx[0] in the call's received samples
+    rx_seconds: float = 0.0  # all audio received, at whatever rates it came
+    playing: bool = False
+    answering: bool = False
     reader: asyncio.Task | None = None
     timer: asyncio.TimerHandle | None = None
     closed: asyncio.Event = field(default_factory=asyncio.Event)
@@ -144,6 +194,9 @@ class Phone:
         self._event_seq = 0
         self._changed = asyncio.Event()
         self._closing = False
+        self._dialing = 0
+        self._background: set[asyncio.Task] = set()
+        self._recording_seq = 0
 
     # -- life ------------------------------------------------------------
 
@@ -285,7 +338,12 @@ class Phone:
                 rec.timer.cancel()
             self._stop_reader(rec)
             rec.closed.set()
-            self._emit("ended", rec, cause=rec.end_cause, reason=rec.end_reason)
+            self._emit(
+                "ended",
+                rec,
+                cause=rec.end_cause,
+                reason=self.scrub(rec.end_reason) if rec.end_reason else None,
+            )
 
     def _on_digit(self, rec: CallRecord, digit_event) -> None:
         rec.digits.append(digit_event.digit)
@@ -310,22 +368,33 @@ class Phone:
     async def dial(self, to: str, headers: dict | None = None, timeout: float = 30) -> dict:
         """Place a call and wait for its outcome."""
         self._ready()
-        uri = self.settings.target_uri(to)
-        if not self.settings.allows(uri):
-            raise PhoneError(
-                f"{uri} is not allowed: it matches no pattern in BARESIP_MCP_ALLOW "
-                f"({', '.join(self.settings.allow)})."
-            )
-        if len(self._open_calls()) >= self.settings.max_calls:
+        uri = self._allowed_uri(to)
+        for name, value in (headers or {}).items():
+            if not _HEADER_NAME.match(name) or any(c in str(value) for c in "\r\n"):
+                raise PhoneError(f"Header {name!r} is not one header name with a one-line value.")
+            if name.lower() in _CALL_DEFINING_HEADERS:
+                raise PhoneError(f"The {name} header cannot be set: it decides where a call goes.")
+        if len(self._open_calls()) + self._dialing >= self.settings.max_calls:
             raise PhoneError(
                 f"Already {self.settings.max_calls} calls at once (BARESIP_MCP_MAX_CALLS); "
                 "hang one up first."
             )
-        call = await self._ua.dial(uri, headers or None)
+        self._dialing += 1
+        try:
+            call = await self._ua.dial(uri, headers or None)
+        finally:
+            self._dialing -= 1
         rec = self._record(call, "outbound", uri)
         outcome, reason = "answered", None
         try:
             await call.wait_established(timeout=timeout)
+        except asyncio.CancelledError:
+            # The client gave up on the tool call; a call left ringing would
+            # hold a slot, and could be answered with nobody to use it.
+            task = asyncio.get_running_loop().create_task(self._hangup(rec))
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
+            raise
         except CallBusy as exc:
             outcome, reason = "busy", str(exc)
         except CallDeclined as exc:
@@ -346,12 +415,26 @@ class Phone:
             result["reason"] = self.scrub(reason)
         return result
 
+    def _allowed_uri(self, to: str) -> str:
+        try:
+            uri = self.settings.target_uri(to)
+        except SettingsError as exc:
+            raise PhoneError(str(exc)) from None
+        if not self.settings.allows(uri):
+            raise PhoneError(
+                f"{uri} is not allowed: it matches no pattern in BARESIP_MCP_ALLOW "
+                f"({', '.join(self.settings.allow)})."
+            )
+        return uri
+
     async def answer(self, call_id: str | None = None) -> dict:
         """Answer a ringing call: the one named, or the one ringing longest."""
         self._ready()
         if call_id is None:
             ringing = [
-                r for r in self._open_calls() if r.direction == "inbound" and r.answered is None
+                r
+                for r in self._open_calls()
+                if r.direction == "inbound" and r.answered is None and not r.answering
             ]
             if not ringing:
                 raise PhoneError("No call is ringing. wait_for_event reports incoming calls.")
@@ -360,11 +443,18 @@ class Phone:
             rec = self._get(call_id)
             if rec.direction != "inbound" or rec.answered is not None or rec.ended is not None:
                 raise PhoneError(f"Call {call_id} is not an incoming call that is ringing.")
+            if rec.answering:
+                raise PhoneError(f"Call {call_id} is already being answered.")
+        rec.answering = True
         try:
             await rec.call.answer()
             await rec.call.wait_established(timeout=10)
+        except StaleHandleError:
+            raise PhoneError(f"The caller hung up call {rec.id} before it was answered.") from None
         except CallFailed as exc:
             raise PhoneError(f"Could not answer call {rec.id}: {exc}") from None
+        finally:
+            rec.answering = False
         self._seen(rec)
         return self.status(rec.id)
 
@@ -388,9 +478,7 @@ class Phone:
     async def transfer(self, call_id: str, target: str) -> dict:
         """Hand a connected call over to another destination (a blind transfer)."""
         rec = self._connected(call_id)
-        uri = self.settings.target_uri(target)
-        if not self.settings.allows(uri):
-            raise PhoneError(f"{uri} is not allowed: it matches no pattern in BARESIP_MCP_ALLOW.")
+        uri = self._allowed_uri(target)
         try:
             await rec.call.transfer(uri)
         except TransferFailed as exc:
@@ -423,8 +511,8 @@ class Phone:
                 out["end_reason"] = self.scrub(rec.end_reason)
         if rec.digits:
             out["digits_received"] = "".join(rec.digits)
-        if rec.rx_rate:
-            out["audio_received_seconds"] = round(rec.rx_end / rec.rx_rate, 1)
+        if rec.rx_seconds:
+            out["audio_received_seconds"] = round(rec.rx_seconds, 1)
         st = rec.stats
         if st is not None:
             out["quality"] = {
@@ -506,7 +594,9 @@ class Phone:
                     if data:
                         samples = array("h")
                         samples.frombytes(data[: len(data) - len(data) % 2])
-                        rec.rx.extend(audio.to_mono(samples, info.rx_channels))
+                        mono = audio.to_mono(samples, info.rx_channels)
+                        rec.rx.extend(mono)
+                        rec.rx_seconds += len(mono) / rec.rx_rate
                         excess = len(rec.rx) - RX_KEEP_S * rec.rx_rate
                         if excess > 0:
                             del rec.rx[:excess]
@@ -531,12 +621,17 @@ class Phone:
             await asyncio.sleep(audio.FRAME_S)
         raise PhoneError(f"Call {rec.id} has no audio to play into.")
 
-    async def _send(self, rec: CallRecord, pcm: bytes) -> None:
+    async def _send(self, rec: CallRecord, pcm: bytes, rate: int, channels: int) -> None:
         """Write PCM at the call's own pace, then wait for it to go out."""
         call = rec.call
+        # Writes stall when the call stops taking audio (held, or media
+        # turned off); past the audio's own length plus a margin, give up.
+        deadline = time.monotonic() + len(pcm) / (2 * rate * channels) + SEND_MARGIN_S
         while pcm:
             if rec.ended is not None:
                 raise PhoneError(f"Call {rec.id} ended while playing ({rec.end_cause}).")
+            if time.monotonic() > deadline:
+                raise PhoneError(f"Call {rec.id} stopped taking audio; it may be on hold.")
             try:
                 pcm = pcm[call.audio.write(pcm) :]
             except (AudioNotActive, AudioRestarted):
@@ -550,12 +645,30 @@ class Phone:
                 break
             await asyncio.sleep(audio.FRAME_S)
 
-    async def _play(self, rec: CallRecord, pcm: bytes) -> dict:
-        start = rec.rx_end
-        await self._send(rec, pcm)
-        await asyncio.sleep(PLAY_TAIL_S)
-        heard = audio.analyze(rec.received_since(start), rec.rx_rate) if rec.rx_rate else None
-        return heard.as_dict() if heard else {"duration_s": 0, "sound_s": 0, "tones": []}
+    async def _analyze(self, rec: CallRecord, start: int) -> dict:
+        if not rec.rx_rate:
+            return audio.analyze(array("h"), 8000).as_dict()
+        found = await asyncio.to_thread(audio.analyze, rec.received_since(start), rec.rx_rate)
+        return found.as_dict()
+
+    async def _play(self, rec: CallRecord, make_pcm) -> tuple[dict, int]:
+        """Play what ``make_pcm(rate, channels)`` returns; report what came back.
+
+        The PCM is made off the event loop, so the receive readers of every
+        call keep draining audio meanwhile.
+        """
+        if rec.playing:
+            raise PhoneError(f"Call {rec.id} is already playing something; wait for it to finish.")
+        rec.playing = True
+        try:
+            rate, channels = await self._tx_format(rec)
+            pcm = await asyncio.to_thread(make_pcm, rate, channels)
+            start = rec.rx_end
+            await self._send(rec, pcm, rate, channels)
+            await asyncio.sleep(PLAY_TAIL_S)
+            return await self._analyze(rec, start), rate
+        finally:
+            rec.playing = False
 
     async def play_tone(
         self, call_id: str, frequency_hz: float = 1004, seconds: float = 2, level_dbfs: float = -13
@@ -566,14 +679,16 @@ class Phone:
             raise PhoneError(f"seconds must be between 0.1 and {MAX_PLAY_S}.")
         if not -60 <= level_dbfs <= -3:
             raise PhoneError("level_dbfs must be between -60 and -3.")
-        rate, channels = await self._tx_format(rec)
-        if not 50 <= frequency_hz <= rate / 2 - 200:
+        rate, _ = await self._tx_format(rec)
+        top = audio.max_tone_hz(rate)
+        if not audio.MIN_TONE_HZ <= frequency_hz <= top:
             raise PhoneError(
-                f"frequency_hz must be between 50 and {rate // 2 - 200} on this call "
+                f"frequency_hz must be between {audio.MIN_TONE_HZ} and {top} on this call "
                 f"(it carries {rate} Hz audio)."
             )
-        pcm = audio.tone(frequency_hz, seconds, rate, channels, level_dbfs)
-        heard = await self._play(rec, pcm)
+        heard, rate = await self._play(
+            rec, lambda r, ch: audio.tone(frequency_hz, seconds, r, ch, level_dbfs)
+        )
         return {
             "call_id": call_id,
             "sent": {
@@ -592,15 +707,20 @@ class Phone:
         if not file.is_file():
             raise PhoneError(f"No file at {file}.")
         try:
-            samples, file_rate = audio.read_wav(file)
-        except ValueError as exc:
+            seconds = audio.wav_seconds(file)
+        except (ValueError, OSError) as exc:
             raise PhoneError(str(exc)) from None
-        seconds = len(samples) / file_rate
         if seconds > MAX_PLAY_S:
             raise PhoneError(f"{file} lasts {seconds:.0f} s; the longest is {MAX_PLAY_S} s.")
-        rate, channels = await self._tx_format(rec)
-        pcm = audio.to_channels(audio.resample(samples, file_rate, rate), channels).tobytes()
-        heard = await self._play(rec, pcm)
+
+        def make_pcm(rate: int, channels: int) -> bytes:
+            samples, file_rate = audio.read_wav(file)
+            return audio.to_channels(audio.resample(samples, file_rate, rate), channels).tobytes()
+
+        try:
+            heard, _ = await self._play(rec, make_pcm)
+        except (ValueError, OSError) as exc:
+            raise PhoneError(str(exc)) from None
         return {
             "call_id": call_id,
             "played": str(file),
@@ -641,15 +761,42 @@ class Phone:
                     break
         samples = rec.received_since(start)
         rate = rec.rx_rate or 8000
-        folder = self.settings.recordings
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{datetime.now():%Y%m%d-%H%M%S}-{rec.id}.wav"
-        audio.write_wav(path, samples, rate)
+        self._recording_seq += 1
+        name = f"{datetime.now():%Y%m%d-%H%M%S}-{rec.id}-{self._recording_seq}.wav"
+        path = self._recordings_folder() / name
+        try:
+            await asyncio.to_thread(audio.write_wav, path, samples, rate)
+        except OSError as exc:
+            raise PhoneError(f"Could not write the recording to {path}: {exc}") from None
         result = {
             "call_id": call_id,
             "path": str(path),
             "sample_rate": rate,
             "stopped_because": ended_because,
         }
-        result.update(audio.analyze(samples, rate).as_dict())
+        result.update((await asyncio.to_thread(audio.analyze, samples, rate)).as_dict())
         return result
+
+    def _recordings_folder(self) -> Path:
+        """The recordings folder, created private to this user if it is missing.
+
+        A folder in a shared temp directory must be this user's own, and not a
+        link, or another user could read the recordings or redirect them.
+        """
+        folder = self.settings.recordings
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            st = folder.lstat()
+        except OSError as exc:
+            raise PhoneError(
+                f"Could not create the recordings folder {folder}: {exc}. "
+                "Set BARESIP_MCP_RECORDINGS to a folder this user can write."
+            ) from None
+        if self.settings.recordings_shared and (
+            stat.S_ISLNK(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077
+        ):
+            raise PhoneError(
+                f"{folder} belongs to another user or is open to them. "
+                "Set BARESIP_MCP_RECORDINGS to a folder of your own."
+            )
+        return folder

@@ -5,10 +5,18 @@ name: mcp
 
 on:
   push:
+    branches: [main]
+    paths:
+      - "mcp/**"
+      - ".github/workflows/mcp.yml"
+  pull_request:
     paths:
       - "mcp/**"
       - ".github/workflows/mcp.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 defaults:
   run:
