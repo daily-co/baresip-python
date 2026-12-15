@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "baresip-mcp"
+description = "A phone line your AI assistant can use to test your voice app: an MCP server that places and answers real SIP calls, plays test tones and records replies. Built on baresip-python."
+dynamic = ["version"]
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "rajneeshksoni", email = "soni.rajneesh@gmail.com" }]
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+keywords = ["mcp", "mcp-server", "sip", "voip", "telephony", "voice-agent", "ivr", "testing", "baresip"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Communications :: Telephony",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "baresip-python>=0.8.2,<0.9",
+    "mcp>=2.3,<3",
+]
+
+[project.scripts]
+baresip-mcp = "baresip_mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com/daily-co/baresip-python/tree/main/mcp"
+Documentation = "https://daily-co.github.io/baresip-python/"
+Source = "https://github.com/daily-co/baresip-python/tree/main/mcp"
+Issues = "https://github.com/daily-co/baresip-python/issues"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.5"]
+
+[tool.hatch.version]
+path = "src/baresip_mcp/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/baresip_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+# bench tests need the FreeSWITCH test switch (make bench-up in the repository root)
+addopts = "-m 'not bench'"
+markers = ["bench: needs the local FreeSWITCH test switch"]
+
+[tool.ruff]
+extend = "../pyproject.toml"
