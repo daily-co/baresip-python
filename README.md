@@ -198,6 +198,22 @@ other ends. It plays the caller, the bot and the agent in one process, with no s
 uv run examples/12_bridged_transfer.py
 ```
 
+## Using an AI coding agent
+
+The repository carries an [agent skill](skills/baresip-python/SKILL.md): instructions a coding
+agent loads when it is asked to write SIP call code in Python. It has tested snippets for
+dial-out, dial-in, PCM audio, DTMF and transfers, and the mistakes agents most often make with
+this API. For Claude Code, copy the folder into your skills:
+
+```
+git clone --depth 1 https://github.com/daily-co/baresip-python.git /tmp/baresip-python
+mkdir -p ~/.claude/skills
+cp -R /tmp/baresip-python/skills/baresip-python ~/.claude/skills/
+```
+
+A project's own `.claude/skills/` folder works too, and shares the skill with everyone working
+on the project. Any other agent can be given `SKILL.md` and its `references/` folder to read.
+
 ## Audio and device selection
 
 Audio drivers are chosen when the runtime starts — `Config(audio_source=...,

@@ -16,6 +16,10 @@ It is not a wrapper: Python wrappers for baresip, such as `baresipy` and `python
 - [Security](https://daily-co.github.io/baresip-python/security/): TLS verification and SRTP
 - [API reference](https://daily-co.github.io/baresip-python/api/): every public class and method
 
+## For coding agents
+
+- [Agent skill](https://github.com/daily-co/baresip-python/blob/main/skills/baresip-python/SKILL.md): how to write baresip-python code: dial-out, dial-in, PCM audio, DTMF, transfers, and the common errors with their fixes
+
 ## Compare
 
 - [Python SIP (VoIP) libraries compared](https://daily-co.github.io/baresip-python/compare/): baresip-python, PJSUA2, pyVoIP, PySIP and baresipy
