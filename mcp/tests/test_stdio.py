@@ -14,6 +14,7 @@ answer a registration) and logs at debug level to make any stray output likely.
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -93,3 +94,35 @@ def test_stdout_is_only_mcp_and_stdin_closing_ends_the_server():
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_a_stop_signal_closes_the_phone_cleanly():
+    """Clients also stop servers with SIGTERM; the phone must still close, so a
+    registered account is unregistered instead of left ringing a dead address."""
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "baresip_mcp"],
+            env={**os.environ, **ENV},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            request(
+                proc,
+                1,
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL,
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "0"},
+                },
+            )
+            time.sleep(1)
+            proc.send_signal(sig)
+            assert proc.wait(timeout=15) == 0, sig
+            assert "runtime closed" in proc.stderr.read(), sig
+        finally:
+            if proc.poll() is None:
+                proc.kill()

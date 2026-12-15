@@ -300,7 +300,10 @@ class Phone:
         rec = self._calls.get(call_id)
         if rec is None:
             known = ", ".join(self._calls) or "none"
-            raise PhoneError(f"No call {call_id!r}. Known calls: {known}.")
+            raise PhoneError(
+                f"No call {call_id!r}. Known calls: {known}. Call ids look like c1; "
+                "to call a number or address, use dial."
+            )
         return rec
 
     def _connected(self, call_id: str) -> CallRecord:
@@ -423,7 +426,8 @@ class Phone:
         if not self.settings.allows(uri):
             raise PhoneError(
                 f"{uri} is not allowed: it matches no pattern in BARESIP_MCP_ALLOW "
-                f"({', '.join(self.settings.allow)})."
+                f"({', '.join(self.settings.allow)}). The person running this server can add it "
+                "to that comma-separated list and restart the server."
             )
         return uri
 
@@ -568,7 +572,11 @@ class Phone:
                     return item["body"]
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return {"event": None, "timed_out": True, "waited_s": timeout}
+                result = {"event": None, "timed_out": True, "waited_s": timeout}
+                if call_id is None and self.settings and self.settings.reg_interval > 0:
+                    # Lets the assistant tell the person what to dial to reach it.
+                    result["callers_dial"] = f"sip:{self.settings.user}@{self.settings.domain}"
+                return result
             try:
                 await asyncio.wait_for(self._changed.wait(), remaining)
             except TimeoutError:

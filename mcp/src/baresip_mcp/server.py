@@ -8,10 +8,12 @@
 
 import logging
 import os
+import signal
 import sys
 from contextlib import asynccontextmanager
 from typing import Any
 
+import anyio
 from baresip import BaresipError
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -30,8 +32,13 @@ Typical checks:
   (an echo service returns the same frequency).
 - What a bot or IVR says: dial, then record_wav with stop_after_silence; "sound_s" and
   "first_sound_s" show whether and when it answered. The WAV path is in the result.
-- An IVR menu: send_dtmf, then record_wav.
-- Incoming calls: wait_for_event reports "incoming"; answer picks it up.
+- An IVR menu: stay on one call and try the keys in turn: send_dtmf, then record_wav with
+  stop_after_silence to hear what each key does. A key that should end the call shows up
+  as an "ended" event from wait_for_event with cause "remote_hangup". Hanging up and
+  dialing again tests a new session, not the same menu.
+- Incoming calls: wait_for_event reports "incoming"; answer picks it up. If it times out
+  more than once, tell the person the "callers_dial" address and ask whether to keep
+  waiting.
 
 Calls are named c1, c2, ... Hang up calls you placed when you are done.
 """
@@ -216,4 +223,33 @@ def main() -> None:
         phone = Phone(Settings.from_env())
     except SettingsError as exc:
         phone = Phone(None, str(exc))
-    build_server(phone).run("stdio")
+    anyio.run(serve, build_server(phone), phone)
+    sys.stdout.flush()
+    # The SDK's stdin reader thread may still be blocked in a read; the phone
+    # is closed, so nothing is left to wait for.
+    os._exit(0)
+
+
+async def serve(server: MCPServer, phone: Phone) -> None:
+    """Serve over stdio until stdin closes or a stop signal arrives.
+
+    MCP clients stop a server by closing its stdin or by signalling it. Closing
+    stdin ends the server through its lifespan. A signal closes the phone
+    directly, then exits: the SDK reads stdin in a thread that a cancellation
+    cannot stop. Either way the phone unregisters, so the provider does not go
+    on ringing a dead address.
+    """
+    async with anyio.create_task_group() as tasks:
+
+        async def stop_on_signal() -> None:
+            with anyio.open_signal_receiver(
+                signal.SIGTERM, signal.SIGINT, signal.SIGHUP
+            ) as signals:
+                async for _ in signals:
+                    await phone.close()
+                    sys.stdout.flush()
+                    os._exit(0)
+
+        tasks.start_soon(stop_on_signal)
+        await server.run_stdio_async()
+        tasks.cancel_scope.cancel()

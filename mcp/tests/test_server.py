@@ -370,3 +370,9 @@ async def test_recordings_never_share_a_name(tmp_path):
         )
     assert first["path"] != second["path"]
     assert len(list(tmp_path.iterdir())) == 2
+
+
+async def test_waiting_for_a_call_says_what_callers_dial():
+    async with connected() as (client, _, _):
+        waited = await call(client, "wait_for_event", timeout_s=0)
+    assert waited["timed_out"] and waited["callers_dial"].startswith("sip:")
