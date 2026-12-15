@@ -1,0 +1,94 @@
+# Releases baresip-mcp: a tag mcp-vX.Y.Z publishes mcp/ to PyPI, then lists
+# that version in the MCP Registry as io.github.daily-co/baresip-mcp.
+#
+# PyPI accepts this workflow through Trusted Publishing (environment
+# pypi-mcp); the registry accepts it through GitHub's OIDC token, which
+# proves the run belongs to the daily-co organization. No secrets exist.
+# Both jobs can mint those tokens, so every action they run is pinned by
+# commit.
+
+name: mcp-release
+
+on:
+  push:
+    tags: ["mcp-v*"]
+
+permissions:
+  contents: read
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.31
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi-mcp
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: The tag points at a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - name: The tag, the package and server.json name the same version
+        working-directory: mcp
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          tag = os.environ["GITHUB_REF_NAME"].removeprefix("mcp-v")
+          code = re.search(r'__version__ = "([^"]+)"', open("src/baresip_mcp/__init__.py").read())[1]
+          server = json.load(open("server.json"))
+          found = {"tag": tag, "package": code, "server.json": server["version"],
+                   "server.json package": server["packages"][0]["version"]}
+          if len(set(found.values())) != 1:
+              raise SystemExit(f"versions differ: {found}")
+          print("version", tag)
+          PY
+      - run: uv run --group dev pytest
+        working-directory: mcp
+      - run: uv build -o dist
+        working-directory: mcp
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: mcp/dist
+
+  registry:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      # The registry reads the package's PyPI page for the mcp-name line in
+      # the README, so it must be served before the publish.
+      - name: Wait for PyPI to serve the release
+        timeout-minutes: 10
+        run: |
+          version="${GITHUB_REF_NAME#mcp-v}"
+          until curl --fail --silent --output /dev/null "https://pypi.org/pypi/baresip-mcp/${version}/json"; do
+            sleep 15
+          done
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
