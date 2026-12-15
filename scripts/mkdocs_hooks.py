@@ -9,7 +9,7 @@
 A page pulls text from the repo with one-line directives:
 
 - ``<!-- readme: Heading -->`` inserts the README's ``## Heading`` section,
-  heading included;
+  heading included unless the page's own title is the same words;
 - ``<!-- readme-intro -->`` inserts the README's text between its title and
   its first ``##`` heading;
 - ``<!-- include: CHANGELOG.md -->`` inserts a whole file, path relative to
@@ -115,12 +115,15 @@ def on_page_markdown(markdown, page, config, files):
     page_uri = page.file.src_uri
     page_base = (DOCS / page_uri).parent
     intro, sections = _readme()
+    title = re.search(r"^# (.+)$", markdown, re.MULTILINE)
 
     out, last = [], 0
     for match in DIRECTIVE.finditer(markdown):
         out.append(_rewrite_links(markdown[last : match.start()], page_base, page_uri, False))
         if match.group(1):
             inserted, base, from_readme = sections[match.group(2)], REPO, True
+            if title and title.group(1).strip() == match.group(2):
+                inserted = inserted.split("\n", 1)[1].lstrip("\n")
         elif match.group(3):
             inserted, base, from_readme = intro, REPO, True
         else:

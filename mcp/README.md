@@ -129,7 +129,10 @@ into the package. `pip install baresip-python` is the whole install, with no sep
 system SIP stack and no compiler.
 
 That is why `uvx baresip-mcp` is the whole install here too. To write your own SIP program in
-Python, see the [baresip-python docs](https://daily-co.github.io/baresip-python/).
+Python, see the [baresip-python docs](https://daily-co.github.io/baresip-python/). A coding
+agent can load baresip-python's
+[agent skill](https://github.com/daily-co/baresip-python/blob/main/skills/baresip-python/SKILL.md)
+to write that program, then test it through this server.
 
 ## Develop
 

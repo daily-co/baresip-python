@@ -14,6 +14,9 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   against the page, including the hint each common mistake prints. The docs-commands workflow
   runs it on fresh Linux and macOS machines for every pull request that touches the docs or the
   examples, and every night.
+- "Use from an AI assistant", in the README and on the docs site: the agent skill for writing
+  baresip-python code, and baresip-mcp, an MCP server built on baresip-python that gives an AI
+  assistant a phone line to test voice bots and IVRs.
 
 ### Changed
 
@@ -22,6 +25,11 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   names (`SIP_DIAL`, `TRANSFER_TO`) outside the test switch. A failed registration, call or
   transfer ends with one line saying what to check, and a call that received no audio says so.
   Their docstrings run them with `uv run examples/...` from the repository root.
+
+### Fixed
+
+- Links on the PyPI page go to the release's files on GitHub. The README's links are relative to
+  the repository, so on PyPI they went nowhere.
 
 ## [0.8.2] - 2026-12-14
 

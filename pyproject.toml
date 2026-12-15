@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "baresip-python"
 description = "Pip-installable SIP (VoIP) stack for Python, built on baresip, with an asyncio API for making and receiving calls. The wheels contain baresip itself: no separate baresip install, no compiler."
-dynamic = ["version"]
-readme = "README.md"
+# The README, with absolute links for PyPI (setup.py).
+dynamic = ["version", "readme"]
 requires-python = ">=3.11"
 authors = [{ name = "rajneeshksoni", email = "soni.rajneesh@gmail.com" }]
 license = "BSD-2-Clause"
