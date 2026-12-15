@@ -1,0 +1,107 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.daily-co/baresip-mcp",
+  "title": "baresip-mcp",
+  "description": "A phone line for your AI assistant: real SIP calls to test voice apps, IVRs and SIP trunks.",
+  "repository": {
+    "url": "https://github.com/daily-co/baresip-python",
+    "source": "github",
+    "subfolder": "mcp"
+  },
+  "websiteUrl": "https://github.com/daily-co/baresip-python/tree/main/mcp",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "baresip-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SIP_USER",
+          "description": "The SIP account's user name.",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "SIP_PASSWORD",
+          "description": "The SIP account's password.",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": true
+        },
+        {
+          "name": "SIP_DOMAIN",
+          "description": "The SIP account's domain, such as pbx.example.com.",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "SIP_REGISTRAR",
+          "description": "An outbound proxy to register and call through, when it is not the domain.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "SIP_TRANSPORT",
+          "description": "udp, tcp or tls.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "default": "udp"
+        },
+        {
+          "name": "SIP_REG_INTERVAL",
+          "description": "Seconds between registrations; 0 for a SIP trunk that takes no registration.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "default": "600"
+        },
+        {
+          "name": "SIP_AUTH_USER",
+          "description": "The login name, when the provider gives one separate from the user.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "BARESIP_MCP_ALLOW",
+          "description": "Comma-separated patterns every call and transfer must match, such as sip:*@pbx.example.com,+1555*. Empty allows any destination.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "BARESIP_MCP_STUN",
+          "description": "The STUN server used behind NAT, as host:port, or off.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "BARESIP_MCP_MAX_CALL_SECS",
+          "description": "Every call is hung up after this many seconds.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "default": "3600"
+        },
+        {
+          "name": "BARESIP_MCP_MAX_CALLS",
+          "description": "Calls at once.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "default": "2"
+        }
+      ]
+    }
+  ]
+}
