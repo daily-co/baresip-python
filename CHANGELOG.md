@@ -4,7 +4,12 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
-## [Unreleased]
+## [0.8.3] - 2026-12-15
+
+### Upgrading from 0.8.2
+
+No code has to change. The library is the same as 0.8.2; this release fixes the links on the
+PyPI page and updates the examples and documentation.
 
 ### Added
 
