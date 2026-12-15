@@ -198,7 +198,12 @@ other ends. It plays the caller, the bot and the agent in one process, with no s
 uv run examples/12_bridged_transfer.py
 ```
 
-## Using an AI coding agent
+## Use from an AI assistant
+
+Two pieces, for two jobs: an agent skill helps a coding agent write baresip-python code, and
+baresip-mcp gives an assistant a phone line to test what it wrote.
+
+### Write code: the agent skill
 
 The repository carries an [agent skill](skills/baresip-python/SKILL.md): instructions a coding
 agent loads when it is asked to write SIP call code in Python. It has tested snippets for
@@ -213,6 +218,21 @@ cp -R /tmp/baresip-python/skills/baresip-python ~/.claude/skills/
 
 A project's own `.claude/skills/` folder works too, and shares the skill with everyone working
 on the project. Any other agent can be given `SKILL.md` and its `references/` folder to read.
+
+### Test calls: baresip-mcp
+
+[baresip-mcp](mcp/README.md) is an [MCP](https://modelcontextprotocol.io) server, built on
+baresip-python, that places and answers real SIP calls on your SIP account. It plays test tones
+and WAV files into a call, records what comes back, presses keys and transfers calls, so an
+assistant can call the bot or IVR it just wrote and check how it answers. It does not understand
+speech: it reports when there was sound and finds pure tones. For Claude Code:
+
+```
+claude mcp add phone -e SIP_USER=1001 -e SIP_PASSWORD=secret -e SIP_DOMAIN=pbx.example.com -- uvx baresip-mcp
+```
+
+The [baresip-mcp README](mcp/README.md) has the setup for Claude Desktop and Cursor, the
+settings, and the limits on what the assistant can call.
 
 ## Audio and device selection
 

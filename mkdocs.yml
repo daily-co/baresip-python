@@ -111,6 +111,7 @@ nav:
       - Logging: LOGGING.md
       - Handles and events: HANDLES-AND-EVENTS.md
       - Extra modules and GPL codecs: GPL-CODECS.md
+      - AI assistants: ai-assistants.md
   - Compare:
       - Python SIP (VoIP) libraries compared: compare.md
       - Migrating from PJSUA2: migrate-from-pjsua2.md

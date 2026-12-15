@@ -19,6 +19,8 @@ It is not a wrapper: Python wrappers for baresip, such as `baresipy` and `python
 ## For coding agents
 
 - [Agent skill](https://github.com/daily-co/baresip-python/blob/main/skills/baresip-python/SKILL.md): how to write baresip-python code: dial-out, dial-in, PCM audio, DTMF, transfers, and the common errors with their fixes
+- [baresip-mcp](https://github.com/daily-co/baresip-python/blob/main/mcp/README.md): an MCP server built on baresip-python that gives an AI assistant a phone line to test voice bots and IVRs: it places and answers SIP calls, plays tones and WAV files, records, and presses keys; runs as `uvx baresip-mcp` ([PyPI](https://pypi.org/project/baresip-mcp/))
+- [Use from an AI assistant](https://daily-co.github.io/baresip-python/ai-assistants/): how the skill and baresip-mcp fit together, and how to add each
 
 ## Compare
 

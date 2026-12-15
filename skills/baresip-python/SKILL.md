@@ -337,3 +337,6 @@ cause and fix. The four that come up most:
   repository's FreeSWITCH test switch (`make bench-up`, users `1001`/`1002`, password
   `bench1234`, echo at `sip:9196@127.0.0.1:15060`, busy at `9486`) lets code be tested with no
   SIP provider.
+- baresip-mcp: https://github.com/daily-co/baresip-python/tree/main/mcp, an MCP server that
+  gives the assistant a phone line on a SIP account. With it the assistant can call the
+  program it wrote, play tones, press keys and record the replies, to check that it works.
