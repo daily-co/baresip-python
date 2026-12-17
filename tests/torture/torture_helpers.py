@@ -27,6 +27,7 @@ import asyncio
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 
@@ -49,6 +50,35 @@ if sys.platform.startswith("linux"):
             _libc = None
     except OSError:
         _libc = None
+
+
+def free_sip_address() -> str:
+    """A loopback address whose port and the next are free.
+
+    A runtime given ``sip_listen`` on this address listens there for UDP
+    and TCP, and on the next port for TLS. A fixed port, such as 5080, is
+    taken whenever a SIP switch runs on the same machine.
+    """
+    for _ in range(100):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        if port < 65535 and all(
+            _port_free(port + offset, kind)
+            for offset in (0, 1)
+            for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM)
+        ):
+            return f"127.0.0.1:{port}"
+    raise RuntimeError("no free pair of loopback ports")
+
+
+def _port_free(port: int, kind: int) -> bool:
+    with socket.socket(socket.AF_INET, kind) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
 
 
 def scaled(n: int) -> int:

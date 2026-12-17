@@ -22,7 +22,7 @@ import sys
 import time
 
 import pytest
-from torture_helpers import Bounds, scaled
+from torture_helpers import Bounds, free_sip_address, scaled
 
 pytest.importorskip("baresip._native")
 
@@ -39,7 +39,7 @@ from baresip import Account, AudioNotActive, AudioRestarted, Config, Runtime, Us
 from baresip._native import lib
 
 rng = random.Random(int(os.environ["T8_SEED"]))
-OWN = "127.0.0.1:5083"
+OWN = os.environ["T8_OWN"]
 
 
 def fd_count():
@@ -127,7 +127,7 @@ def test_t8_shutdown_roulette(rng):
     bounds = Bounds()
     for i in range(scaled(TOTAL)):
         seed = rng.randrange(2**32)
-        env = {**os.environ, "T8_SEED": str(seed)}
+        env = {**os.environ, "T8_SEED": str(seed), "T8_OWN": free_sip_address()}
         if "ASAN_OPTIONS" in env:
             # The children exercise abrupt teardown, where end-of-process
             # leak reports are not a signal: the no-close variant leaves

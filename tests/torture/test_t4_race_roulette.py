@@ -17,7 +17,7 @@ hang — always success or a typed error.** Anything else fails the run.
 import asyncio
 
 import pytest
-from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, scaled
+from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, free_sip_address, scaled
 
 from baresip import Account, BaresipError, CallFailed, CallState, Config, Runtime, UserAgent
 
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.torture
 
 TOTAL = 1000
 CHECK_EVERY = 100
-OWN = "127.0.0.1:5081"
+OWN = free_sip_address()
 
 #: The only acceptable outcomes: clean returns or the library's typed
 #: errors (BaresipError covers Stale/Draining/CallFailed/...).

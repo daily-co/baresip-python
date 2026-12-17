@@ -27,7 +27,7 @@ import threading
 import time
 
 import pytest
-from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, scaled
+from torture_helpers import Bounds, drain_loop, expect_call_slots_empty, free_sip_address, scaled
 
 from baresip import (
     Account,
@@ -52,7 +52,7 @@ CHECK_EVERY = 50
 CLOSE_ROUNDS = 30
 PAIRS_AT_ONCE = 4
 
-OWN = "127.0.0.1:5084"
+OWN = free_sip_address()
 CONF = Config(
     net_interface="127.0.0.1",
     max_concurrent_calls=None,
