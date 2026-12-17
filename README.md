@@ -221,6 +221,8 @@ on the project. Any other agent can be given `SKILL.md` and its `references/` fo
 
 ### Test calls: baresip-mcp
 
+[![Baresip MCP server](https://mcprush.com/badge/baresip-mcp/card.svg)](https://mcprush.com/to/baresip-mcp?ref=badge)
+
 [baresip-mcp](mcp/README.md) is an [MCP](https://modelcontextprotocol.io) server, built on
 baresip-python, that places and answers real SIP calls on your SIP account. It plays test tones
 and WAV files into a call, records what comes back, presses keys and transfers calls, so an
