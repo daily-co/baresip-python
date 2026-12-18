@@ -2,6 +2,8 @@
 
 <!-- mcp-name: io.github.daily-co/baresip-mcp -->
 
+[![Baresip MCP server](https://mcprush.com/badge/baresip-mcp/card.svg)](https://mcprush.com/to/baresip-mcp?ref=badge)
+
 A phone line your AI assistant can use to test your voice app. baresip-mcp is an
 [MCP](https://modelcontextprotocol.io) server that places and answers real SIP calls on your own
 SIP account or trunk: it plays test tones and WAV files into a call, records what comes back, and
