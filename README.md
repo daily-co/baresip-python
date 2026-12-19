@@ -6,7 +6,7 @@ calls: registration, inbound and outbound calls, PCM audio and VP8 video in your
 DTMF, and call transfer. It is the SIP stack behind
 [Pipecat's SIP transport](https://docs.pipecat.ai/api-reference/server/services/transport/sip).
 
-> Current release: `v0.8.3` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
+> Current release: `v0.8.4` on PyPI. Versioning is SemVer with the 0.x caveat: a minor
 > version may break the API, and every break is called out in the CHANGELOG.
 
 ## What this is

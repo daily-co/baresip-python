@@ -4,7 +4,13 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
-## [Unreleased]
+## [0.8.4] - 2026-12-20
+
+### Upgrading from 0.8.3
+
+No code has to change: the codecs an account offers by default are the same. If you build from
+source with `sndfile` in `BARESIP_EXTRA_MODULES`, read the first entry under Fixed: that build
+now records calls.
 
 ### Added
 
