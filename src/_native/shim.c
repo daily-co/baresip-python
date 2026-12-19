@@ -19,6 +19,7 @@
 #include <re_dbg.h>
 #include <baresip.h>
 
+#include "bp_extra_modules.h"
 #include "bp_sync.h"
 #include "shim.h"
 #include "internal.h"
@@ -31,15 +32,18 @@
  * into the static libraries (see scripts/build_native.py), so a name here
  * that the build does not know about fails the load loudly. The tail is
  * the platform's hardware speaker/mic driver; loading it opens no device.
+ * BP_EXTRA_MODULES, from a header the build writes, is the modules it was
+ * asked to add, usually none, and the NULL that ends the table.
  */
 static const char *const bp_modules[] = {
-    "g711",      "libg722",   "opus",   "l16",    "vp8",    "srtp",     "dtls_srtp",   "ice",
-    "stun",      "turn",      "aufile", "ausine", "auconv", "auresamp", "rtcpsummary",
+    "g711",           "libg722",   "opus",   "l16",    "vp8",    "srtp",     "dtls_srtp",   "ice",
+    "stun",           "turn",      "aufile", "ausine", "auconv", "auresamp", "rtcpsummary",
 #if defined(__APPLE__)
-    "coreaudio", "avcapture",
+    "coreaudio",      "avcapture",
 #elif defined(__linux__)
-    "alsa", "v4l2",
+    "alsa",           "v4l2",
 #endif
+    BP_EXTRA_MODULES,
 };
 
 /* Payload carried through the mqueue pipe. Allocated with plain malloc so
@@ -2378,7 +2382,7 @@ int bp_loop_init(const char *conf_dir, const char *config_text, int log_level)
         goto out;
 
     /* After ua_init: modules may register user agents of their own. */
-    for (i = 0; i < RE_ARRAY_SIZE(bp_modules); i++) {
+    for (i = 0; bp_modules[i]; i++) {
         err = module_preload(bp_modules[i]);
         if (err) {
             fprintf(stderr, "baresip shim: module '%s' failed to load (%d)\n", bp_modules[i], err);

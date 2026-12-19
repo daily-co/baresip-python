@@ -37,6 +37,10 @@ emulation (the image is amd64-only); that is fine at bench scale.
 | `9486`, `9603` | reject with 486 / 603 before answering (failure-path tests) |
 | `1001`-`1004` | bridges to that registered user |
 
+It takes G.722, G.711, L16, AMR-NB and AMR-WB, in that order. It decodes AMR-NB; AMR-WB it can
+only pass through, so echo works, but not playback or a bridge to another codec. The AMR it
+offers is always bandwidth-efficient.
+
 Tests read `BENCH_SIP_PORT` (default `15060`) rather than hardcoding the port. Overriding it
 only remaps the host side, while FreeSWITCH keeps advertising port `15060` in its Contact —
 registration and calls still work, but in-dialog requests sent to the Contact go astray. Only

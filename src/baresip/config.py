@@ -108,7 +108,7 @@ def _reject_chars(field: str, value: str, deny: str = "", *, allow_space: bool =
 # The stack reads a bare codec name as 8 kHz mono. These bundled codecs are
 # registered at another rate or channel count, so their bare names matched
 # nothing and the codec was dropped with a warning.
-_BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1"}
+_BARE_CODEC_SPECS = {"opus": "opus/48000/2", "g722": "g722/16000/1", "amr-wb": "amr-wb/16000/1"}
 
 # What an empty ``audio_codecs`` offers, in this order. Spelled out, so a
 # codec added to the build is never offered unless an account names it.
@@ -179,9 +179,18 @@ class Account:
             tuple offers PCMU, PCMA, G.722 and Opus, in that order. A name
             is either bare (``"pcmu"``, ``"opus"``, ``"g722"``) or the full
             ``name/srate/channels`` spec (``"opus/48000/2"``). A bare
-            ``"opus"`` or ``"g722"`` stands for the rate and channels the
-            bundled codec has; any other bare name implies 8 kHz mono. A
-            spec that matches nothing is skipped with a native warning.
+            ``"opus"``, ``"g722"`` or ``"amr-wb"`` stands for the rate and
+            channels the bundled codec has; any other bare name implies
+            8 kHz mono. A spec that matches nothing is skipped with a
+            native warning.
+            AMR-NB (``"amr"``) and AMR-WB (``"amr-wb"``) are offered only
+            when named here. The packing (bandwidth-efficient or
+            octet-aligned) and the bitrates are the far end's to choose,
+            and audio is sent at the highest bitrate it allows. A codec
+            mode request (CMR) from the far end is ignored: the bitrate
+            does not change during a call. To limit the bitrate, the far
+            end sends ``mode-set`` in its SDP. The published wheels have
+            both; a build from source only when asked for.
             Uncompressed audio (L16, RFC 3551) is offered only when named
             here, with its rate and channels: ``"L16/48000/1"``. The rates
             are 8000, 16000, 32000, 44100 and 48000, mono or stereo.

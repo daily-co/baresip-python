@@ -203,6 +203,47 @@ def check_completeness(actual: set[str], expected: set[str]) -> None:
         raise BuildPolicyError("module set mismatch:\n" + "\n".join(parts))
 
 
+#: What cmake records for each AMR header folder, and what it belongs to.
+_AMR_HEADERS = {
+    "NB_INCLUDE_DIR": "AMR-NB (opencore-amrnb)",
+    "WB_DEC_INCLUDE_DIR": "AMR-WB decoding (opencore-amrwb)",
+    "WB_ENC_INCLUDE_DIR": "AMR-WB encoding (vo-amrwbenc)",
+}
+
+
+def check_amr_codecs(cmake_cache: str) -> None:
+    """Fail unless the amr module was built with both of its codecs.
+
+    The module builds with whichever codec's headers are installed and
+    says nothing about the other, so the module set alone does not show
+    that one is missing.
+    """
+    missing = [
+        what
+        for name, what in _AMR_HEADERS.items()
+        if not regex.search(rf"^{name}:PATH=(?!.*-NOTFOUND$).+$", cmake_cache, regex.MULTILINE)
+    ]
+    if missing:
+        raise BuildPolicyError(
+            f"the amr module was built without {', '.join(missing)}: the headers were not found"
+        )
+
+
+def extra_modules_header(extras: set[str]) -> str:
+    """The generated header naming the modules that ``--extra-modules`` added.
+
+    The extension loads its modules from the fixed table in shim.c; this
+    header adds the requested ones to it. Debug modules are never in it,
+    so compiling them in does not start them.
+    """
+    names = "".join(f'"{name}", ' for name in sorted(extras))
+    return (
+        "/* Written by scripts/build_native.py. The modules added with\n"
+        " * --extra-modules, for the module table in shim.c. */\n"
+        f"#define BP_EXTRA_MODULES {names}NULL\n"
+    )
+
+
 def _gpl_notice(modules: list[str]) -> None:
     """Informational only — a notice is not friction."""
     print(
@@ -331,6 +372,17 @@ def _collect_link_texts(build_dir: Path) -> dict[str, str]:
     return texts
 
 
+def _source(library: str, local: Path | None, prefix: Path) -> Path:
+    """The tree to build ``library`` from: a local checkout, or the pinned one patched."""
+    patches = discover_patches(library)
+    if local:
+        if patches:
+            print(f"build_native: {local} is built as given; carried patches are not applied")
+        return local.resolve()
+    source = REPO_ROOT / "third_party" / library
+    return stage_patched(source, patches, prefix / "src" / library) if patches else source
+
+
 def build(
     prefix: Path,
     *,
@@ -342,13 +394,8 @@ def build(
 ) -> None:
     jobs = jobs or os.cpu_count() or 4
     prefix = prefix.resolve()
-    re_src = (local_re or REPO_ROOT / "third_party" / "re").resolve()
-    re_patches = discover_patches("re")
-    if local_re and re_patches:
-        print(f"build_native: {local_re} is built as given; carried patches are not applied")
-    elif re_patches:
-        re_src = stage_patched(re_src, re_patches, prefix / "src" / "re")
-    baresip_src = (local_baresip or REPO_ROOT / "third_party" / "baresip").resolve()
+    re_src = _source("re", local_re, prefix)
+    baresip_src = _source("baresip", local_baresip, prefix)
 
     extras = {m for m in extra_modules.replace(",", ";").split(";") if m}
     modules: list[str] = (
@@ -449,13 +496,18 @@ def build(
     check_gpl_modules(enabled, extras)
     check_gpl_link_lines(_collect_link_texts(bs_build), extras)
     check_completeness(enabled, expected)
+    if "amr" in enabled:
+        check_amr_codecs((bs_build / "CMakeCache.txt").read_text())
 
     # --- artifacts ---
     libre_a = prefix / "lib" / "libre.a"
-    libbaresip_a = bs_build / "libbaresip.a"
-    for artifact in (libre_a, libbaresip_a):
+    libbaresip_a = prefix / "lib" / "libbaresip.a"
+    for artifact in (libre_a, bs_build / "libbaresip.a"):
         if not artifact.exists():
             raise SystemExit(f"build_native: expected artifact missing: {artifact}")
+    shutil.copy2(bs_build / "libbaresip.a", libbaresip_a)
+    shutil.copy2(baresip_src / "include" / "baresip.h", prefix / "include" / "baresip.h")
+    (prefix / "include" / "bp_extra_modules.h").write_text(extra_modules_header(extras))
 
     print(
         f"build_native: OK\n  {libre_a}\n  {libbaresip_a}\n  modules: {';'.join(sorted(enabled))}"

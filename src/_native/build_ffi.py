@@ -28,10 +28,9 @@ from cffi import FFI
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_PREFIX = REPO_ROOT / ".native"
-BARESIP_SRC = REPO_ROOT / "third_party" / "baresip"
 
 LIBRE_A = NATIVE_PREFIX / "lib" / "libre.a"
-LIBBARESIP_A = BARESIP_SRC / "build" / "libbaresip.a"
+LIBBARESIP_A = NATIVE_PREFIX / "lib" / "libbaresip.a"
 LIBG722_A = NATIVE_PREFIX / "lib" / "libg722.a"
 
 
@@ -266,7 +265,17 @@ else:
     # -lasound is the alsa speaker/mic driver module's dependency.
     _extra_link_args += ["-lresolv", "-lpthread", "-lasound"]
 
-# Builds with extra baresip modules need their external libraries on the
+# The amr module's libraries, when the build has it: opencore-amr for both
+# codecs, except AMR-WB encoding, which is vo-amrwbenc's.
+_extra_modules = NATIVE_PREFIX / "include" / "bp_extra_modules.h"
+if _extra_modules.exists() and '"amr"' in _extra_modules.read_text():
+    _extra_link_args += ["-lopencore-amrnb", "-lopencore-amrwb", "-lvo-amrwbenc", "-lm"]
+    for _formula in ("opencore-amr", "vo-amrwbenc"):
+        _dir = _brew_lib_dir(_formula)
+        if _dir:
+            _library_dirs.append(str(_dir))
+
+# Builds with other extra baresip modules need their external libraries on the
 # link line (e.g. BP_EXTRA_LIBS="-lsndfile" for extra_modules="sndfile"):
 # the module code sits in libbaresip.a either way, and its symbols must
 # resolve when the extension links.
@@ -310,8 +319,8 @@ ffi.set_source(
     ],
     include_dirs=[
         str(Path(__file__).parent),
+        str(NATIVE_PREFIX / "include"),
         str(NATIVE_PREFIX / "include" / "re"),
-        str(BARESIP_SRC / "include"),
     ],
     library_dirs=_library_dirs,
     extra_compile_args=_extra_compile_args,

@@ -31,6 +31,8 @@ jobs:
           # The default distributed module set — the baseline the other
           # variants are measured against.
           - variant: default
+            extra_apt: libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev
+            extra_modules: amr
           # The supported opt-in modules: compile, audit linkage, run the
           # unit suite. Behavioral coverage needs the telephony bench and
           # lives outside CI.
@@ -39,7 +41,9 @@ jobs:
             extra_modules: sndfile;in_band_dtmf
             extra_libs: -lsndfile
           # Interactive/debug modules compiled in; the assertion is that
-          # the production runtime still never activates them.
+          # the production runtime still never activates them. Also the one
+          # variant without AMR, as a source build is when its libraries
+          # are not installed.
           - variant: debug-modules
             native_flags: --debug-modules
     steps:
