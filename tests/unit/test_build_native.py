@@ -26,6 +26,7 @@ from build_native import (
     check_completeness,
     check_gpl_link_lines,
     check_gpl_modules,
+    extra_modules_header,
     find_gpl_link_tokens,
     parse_modules_detected,
     parse_modules_from_static_c,
@@ -137,3 +138,15 @@ def test_missing_module_fails_loudly():
 def test_surplus_module_fails_loudly():
     with pytest.raises(BuildPolicyError, match="not requested"):
         check_completeness(CLEAN_MODULES | {"gst"}, CLEAN_MODULES)
+
+
+# --- the extra modules the extension loads -------------------------------------
+
+
+def test_the_extra_modules_are_named_for_the_module_table():
+    header = extra_modules_header({"sndfile", "amr"})
+    assert '#define BP_EXTRA_MODULES "amr", "sndfile", NULL\n' in header
+
+
+def test_without_extra_modules_the_table_gets_nothing():
+    assert extra_modules_header(set()).endswith("#define BP_EXTRA_MODULES NULL\n")

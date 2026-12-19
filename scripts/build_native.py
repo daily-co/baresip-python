@@ -203,6 +203,21 @@ def check_completeness(actual: set[str], expected: set[str]) -> None:
         raise BuildPolicyError("module set mismatch:\n" + "\n".join(parts))
 
 
+def extra_modules_header(extras: set[str]) -> str:
+    """The generated header naming the modules that ``--extra-modules`` added.
+
+    The extension loads its modules from the fixed table in shim.c; this
+    header adds the requested ones to it. Debug modules are never in it,
+    so compiling them in does not start them.
+    """
+    names = "".join(f'"{name}", ' for name in sorted(extras))
+    return (
+        "/* Written by scripts/build_native.py. The modules added with\n"
+        " * --extra-modules, for the module table in shim.c. */\n"
+        f"#define BP_EXTRA_MODULES {names}NULL\n"
+    )
+
+
 def _gpl_notice(modules: list[str]) -> None:
     """Informational only — a notice is not friction."""
     print(
@@ -456,6 +471,7 @@ def build(
     for artifact in (libre_a, libbaresip_a):
         if not artifact.exists():
             raise SystemExit(f"build_native: expected artifact missing: {artifact}")
+    (prefix / "include" / "bp_extra_modules.h").write_text(extra_modules_header(extras))
 
     print(
         f"build_native: OK\n  {libre_a}\n  {libbaresip_a}\n  modules: {';'.join(sorted(enabled))}"

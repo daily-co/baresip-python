@@ -4,6 +4,16 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [Unreleased]
+
+### Fixed
+
+- Modules added with `BARESIP_EXTRA_MODULES` (`sndfile`, `in_band_dtmf`, `avcodec`) load when the
+  runtime starts. They were compiled in and never loaded.
+  **A build that has `sndfile` now records both directions of every call** to WAV files, in the
+  working directory or the folder `snd_path` names; leave the module out if you do not want that.
+  The published wheels do not have it.
+
 ## [0.8.3] - 2026-12-15
 
 ### Upgrading from 0.8.2

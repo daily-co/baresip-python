@@ -310,6 +310,7 @@ ffi.set_source(
     ],
     include_dirs=[
         str(Path(__file__).parent),
+        str(NATIVE_PREFIX / "include"),
         str(NATIVE_PREFIX / "include" / "re"),
         str(BARESIP_SRC / "include"),
     ],
