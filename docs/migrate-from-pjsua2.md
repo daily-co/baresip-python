@@ -106,8 +106,8 @@ The PJSUA2 names below are those of its C++ API, which the Python module mirrors
   and every call uses them. A voice agent keeps the default `aumem` driver and moves PCM with
   `call.audio`; see [Audio](audio.md).
 - **Codecs.** An account offers `pcmu` and `pcma` unless `Account(audio_codecs=...)` lists
-  others. The wheels carry G.711, G.722, Opus and L16, and VP8 for video; there is no codec to
-  build in.
+  others. The wheels carry G.711, G.722, Opus, AMR-NB, AMR-WB and L16, and VP8 for
+  video; there is no codec to build in.
 - **Errors.** A refused call raises a typed exception from `wait_established()` (`CallBusy`,
   `CallDeclined`, `CallTimeout`, all `CallFailed`), not a status code to check in a callback.
 

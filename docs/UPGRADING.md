@@ -55,13 +55,14 @@ upstream has since made unnecessary or that no longer applies shows up there.
 
 ## Security updates for bundled libraries
 
-Released wheels bundle OpenSSL, libopus, libvpx, and libg722 (built into the binary,
-repaired in by the wheel tooling), and Linux wheels also bundle ALSA's libasound for the
+Released wheels bundle OpenSSL, libopus, libvpx, opencore-amr, vo-amrwbenc and libg722 (built
+into the binary, or repaired in by the wheel tooling), and Linux wheels also bundle ALSA's libasound for the
 hardware audio driver. A security release in any bundled library is our responsibility to
 ship:
 
-- Watch the security advisories for OpenSSL, libopus, libvpx, libg722, alsa-lib, libre,
-  and baresip.
+- Watch the security advisories for OpenSSL, libopus, libvpx, opencore-amr, vo-amrwbenc,
+  libg722, alsa-lib, libre, and baresip. The Linux wheels build the two AMR libraries from the
+  releases that `scripts/cibw_before_all_linux.sh` pins.
 - A relevant advisory triggers a patch release of baresip-python with the updated dependency,
   independent of the normal release cadence.
 

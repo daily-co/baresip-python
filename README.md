@@ -35,7 +35,7 @@ sources; "not documented" means the project's docs don't list the feature. For `
 |---|---|---|---|---|---|
 | Install | Binary wheels from PyPI, nothing else to install | No official wheel: build pjproject with SWIG. Community wheels exist, some built without sound or video | Pure-Python wheel | Pure-Python wheel | Pure-Python wheel, plus baresip and ffmpeg from the system's package manager |
 | asyncio API | Yes | No (callbacks) | No (threads) | Yes | No (threads) |
-| Audio codecs | G.711, G.722, Opus, L16 | G.711, G.722, Opus, Speex, iLBC, GSM, AMR, G.729 and more (build options) | G.711 (PCMU, PCMA) | G.711 (PCMU, PCMA) | Those of the installed baresip |
+| Audio codecs | G.711, G.722, Opus, AMR-NB, AMR-WB, L16 | G.711, G.722, Opus, Speex, iLBC, GSM, AMR, G.729 and more (build options) | G.711 (PCMU, PCMA) | G.711 (PCMU, PCMA) | Those of the installed baresip |
 | Video | VP8 | Yes (build option) | No | No | Not documented |
 | SIP over TLS / SRTP | Yes / yes (SDES; DTLS-SRTP by setting) | Yes / yes (SDES, DTLS) | No in 1.6.x (TLS in the 2.0 alpha) / not documented | TLS option in the code / not documented | 1.x only |
 | DTMF | Send and receive, RTP events or SIP INFO | Send and receive, RFC 2833 or SIP INFO | Receive only, RFC 2833 | Receive only, RFC 2833 and in-band | Sent in-band (0.1.5) or as RFC 4733 (1.x); received digits parsed from baresip's console output |
@@ -249,6 +249,16 @@ writes), and richer switching APIs are planned for a later release. What a "devi
 belongs to each driver: a WAV path for `aufile`, a tone frequency for `ausine`, the sound
 card for the hardware drivers (`coreaudio` on macOS, `alsa` on Linux), nothing at all for
 `aumem`.
+
+### AMR
+
+AMR-NB and AMR-WB are offered when the account names them, most preferred first:
+`Account(audio_codecs=("amr-wb", "amr", "pcmu"), ...)`. `call.audio.info()` has the sample rate
+that was agreed, 16000 for AMR-WB and 8000 for the others here. The packing
+(bandwidth-efficient or octet-aligned) and the bitrates are the far end's to choose, and audio
+is sent at the highest bitrate it allows. A codec mode request (CMR) from the far end is
+ignored: the bitrate does not change during a call. To limit the bitrate, the far end sends
+`mode-set` in its SDP.
 
 ## Custom headers
 
@@ -511,7 +521,9 @@ version with a `DeprecationWarning` before removal. The package is fully typed (
 BSD 2-Clause. Copyright (c) 2026, Daily. Bundled third-party components (libre, libbaresip)
 are BSD-3-Clause; their notices ship with every distribution. Built wheels additionally
 bundle [OpenSSL](https://openssl-library.org/), [libopus](https://opus-codec.org/),
-[libvpx](https://www.webmproject.org/), and
+[libvpx](https://www.webmproject.org/),
+[opencore-amr](https://sourceforge.net/projects/opencore-amr/),
+[vo-amrwbenc](https://sourceforge.net/projects/opencore-amr/), and
 [libg722](https://github.com/sippy/libg722) — and, on Linux, ALSA's
 [libasound](https://www.alsa-project.org/) — under their respective licenses, which every
 wheel carries ([third_party/licenses](third_party/licenses/README.md)); see

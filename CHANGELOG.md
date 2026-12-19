@@ -9,9 +9,11 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
 ### Added
 
 - AMR-NB and AMR-WB in the wheels, the codecs of mobile phones and HD Voice. An account offers
-  them when `audio_codecs` names them: `"amr"` and `"amr-wb/16000/1"`. A build from source has
+  them when `audio_codecs` names them: `"amr"` and `"amr-wb"`. A build from source has
   them with `BARESIP_EXTRA_MODULES=amr` (see the README). The packing (bandwidth-efficient or
-  octet-aligned) and the bitrates follow what the far end asks for, in each call by itself.
+  octet-aligned) and the bitrates follow what the far end asks for, in each call by itself. A
+  codec mode request (CMR) from the far end is ignored: the bitrate does not change during a
+  call.
 
 ### Fixed
 

@@ -30,7 +30,7 @@ _EXTRA = Path(__file__).resolve().parents[2] / ".native" / "include" / "bp_extra
 if not _EXTRA.exists() or '"amr"' not in _EXTRA.read_text():
     pytest.skip("this build has no AMR", allow_module_level=True)
 
-NB, WB = "amr", "amr-wb/16000/1"
+NB, WB = "amr", "amr-wb"
 PCMU = "a=rtpmap:0 PCMU/8000\r\n"
 
 

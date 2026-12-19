@@ -136,7 +136,7 @@ async def offers_amr() -> None:
             password="",
             domain="smoke.invalid",
             reg_interval=0,
-            audio_codecs=("amr-wb/16000/1", "amr"),
+            audio_codecs=("amr-wb", "amr"),
         )
         ua = await baresip.UserAgent.create(runtime, account)
         await ua.dial(f"sip:phone@127.0.0.1:{phone.get_extra_info('sockname')[1]}")

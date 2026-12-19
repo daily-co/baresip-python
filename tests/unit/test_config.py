@@ -370,6 +370,14 @@ def test_a_bare_opus_or_g722_stands_for_the_bundled_codec():
     assert "audio_codecs=opus/48000/2,g722/16000/1,pcmu;" in aor
 
 
+def test_a_bare_amr_wb_stands_for_the_wideband_codec():
+    aor = Account(
+        user="alice", domain="example.com", password="x", audio_codecs=("amr-wb", "AMR-WB", "amr")
+    ).aor()
+
+    assert "audio_codecs=amr-wb/16000/1,amr-wb/16000/1,amr;" in aor
+
+
 def test_a_full_codec_spec_is_passed_as_written():
     aor = Account(
         user="alice", domain="example.com", password="x", audio_codecs=("opus/48000/1",)

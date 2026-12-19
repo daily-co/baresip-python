@@ -9,11 +9,15 @@
 | `reg_interval` | `600` | Seconds between registrations; `0` means never register (a trunk). |
 | `auth_user` | `None` (= `user`) | The digest login when it differs from the address user. |
 | `registrar` | `None` | An outbound proxy to register through when it is not `domain` itself: a host, `host:port` or `sip:` URI. |
-| `audio_codecs` | `("pcmu", "pcma")` | G.711 by default. `"opus"`, `"g722"` and `"l16"` are bundled too; order is preference. |
+| `audio_codecs` | `("pcmu", "pcma")` | G.711 by default. `"opus"`, `"g722"`, `"amr"`, `"amr-wb"` and L16 (`"L16/16000/1"`) are bundled too; order is preference. |
 | `dtmf_mode` | `"rtpevent"` | `"info"` sends SIP INFO; `"auto"` lets the stack choose. |
 | `media_encryption` | `"none"` | `"srtp"` requires SRTP both ways. |
 | `display_name` | `None` | The name shown beside the caller's address. |
 | `extra_params` | `()` | Raw baresip account parameters, such as the STUN settings below. |
+
+AMR (`"amr"`, `"amr-wb"`) needs no other setting: the packing and the bitrates follow the far
+end's SDP. A codec mode request (CMR) from the far end is ignored: the bitrate does not change
+during a call. To limit the bitrate, the far end sends `mode-set` in its SDP.
 
 `Config(expose_headers=["X-Customer-Id", ...])` lists the received headers an application
 wants to read; they then appear in `call.headers` on incoming calls.
