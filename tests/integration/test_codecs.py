@@ -19,7 +19,7 @@ pytest.importorskip("baresip._native")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "unit"))
 
 from pcm_helpers import carries
-from test_telephony_gates import capture_sip_trace
+from test_telephony_gates import capture_sip_trace, fs_cli
 
 from baresip import Account, Config
 from baresip.runtime import Runtime
@@ -76,6 +76,43 @@ async def test_an_l16_call_to_the_switch_carries_audio(rate):
         await call.wait_established()
         await asyncio.sleep(0.5)
 
+        info = call.audio.info()
+        assert (info.tx_sample_rate, info.rx_sample_rate) == (rate, rate)
+        assert await carries(call, call, 440)
+        await call.hangup()
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize(("codec", "rate"), [("amr", 8000), ("amr-wb", 16000)])
+@pytest.mark.parametrize("caller", ["us", "the switch"])
+async def test_an_amr_call_with_the_switch_carries_audio(codec, rate, caller):
+    runtime = Runtime()
+    await runtime.start(Config(net_interface="127.0.0.1", sip_trace=True))
+    try:
+        ua = await UserAgent.create(
+            runtime,
+            Account(user="1003", password="bench1234", domain=DOMAIN, audio_codecs=(codec,)),
+        )
+        incoming: asyncio.Queue = asyncio.Queue()
+        ua.on_incoming(incoming.put_nowait)
+        await ua.register()
+        with capture_sip_trace() as records:
+            if caller == "us":
+                call = await ua.dial(f"sip:9196@{DOMAIN}")
+            else:
+                originate = f"originate {{absolute_codec_string={codec.upper()}}}user/1003 &echo()"
+                await asyncio.to_thread(fs_cli, f"bgapi {originate}")
+                call = await asyncio.wait_for(incoming.get(), 10)
+                await call.answer()
+            await call.wait_established()
+
+        if (codec, caller) == ("amr", "the switch"):
+            # The switch offers its one mode, which the answer repeats.
+            offer = next(r for r in records if "INVITE sip:1003" in r and "m=audio" in r)
+            answer = next(r for r in records if "SIP/2.0 200" in r and "m=audio" in r)
+            assert "mode-set=7" in offer and "mode-set=7" in answer
+        await asyncio.sleep(0.5)
         info = call.audio.info()
         assert (info.tx_sample_rate, info.rx_sample_rate) == (rate, rate)
         assert await carries(call, call, 440)

@@ -219,19 +219,26 @@ async def test_a_call_on_amr_carries_audio_both_ways(local_stack, codec, name, r
     await placed.hangup()
 
 
-# The highest bitrate's payload: a byte of mode request, a byte of table of
-# contents and the speech; bandwidth-efficient packs the first two into ten
-# bits, which saves a byte.
+# The highest bitrate's payload (RFC 4867, 4.3 and 4.4): four bits of mode
+# request, 15 for none, then six bits that name the frame's mode, then the
+# speech. Octet-aligned pads the first two to a byte each.
 @pytest.mark.parametrize(
-    ("codec", "fmtp", "size"), [(WB, "", 61), (WB, "octet-align=1", 62), (NB, "octet-align=1", 33)]
+    ("codec", "fmtp", "size", "header"),
+    [
+        (WB, "", 61, 0b1111_0_1000_1 << 6),
+        (WB, "octet-align=1", 62, 0b1111_0000_0_1000_1_00),
+        (NB, "octet-align=1", 33, 0b1111_0000_0_0111_1_00),
+    ],
 )
-async def test_the_answer_takes_the_packing_offered(phone, codec, fmtp, size):
+async def test_the_answer_takes_the_packing_offered(phone, codec, fmtp, size, header):
     hand, received, status, answer = await phone(amr_line(codec, fmtp))
 
     assert status == 200
     assert fmtp_of(answer) == fmtp
     assert await carries(received, received, 440)
     assert {len(p) for p in hand.payloads} == {size}
+    mask = 0xFFFF if fmtp else 0xFFC0  # the rest of the second byte is speech
+    assert {int.from_bytes(p[:2], "big") & mask for p in hand.payloads} == {header}
 
 
 async def test_the_answer_repeats_the_mode_set_and_keeps_to_it(phone):
