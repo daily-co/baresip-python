@@ -15,19 +15,17 @@ from a caller written out here, whose packets the tests can look at.
 import asyncio
 import contextlib
 import itertools
-from pathlib import Path
 
 import pytest
 
 pytest.importorskip("baresip._native")
 
-from pcm_helpers import carries
+from built_modules import HAS_AMR
+from pcm_helpers import carries, drain
 
 from baresip import BaresipError
 
-# What this build's extension loads besides the default modules.
-_EXTRA = Path(__file__).resolve().parents[2] / ".native" / "include" / "bp_extra_modules.h"
-if not _EXTRA.exists() or '"amr"' not in _EXTRA.read_text():
+if not HAS_AMR:
     pytest.skip("this build has no AMR", allow_module_level=True)
 
 NB, WB = "amr", "amr-wb"
@@ -40,11 +38,34 @@ def amr_line(codec: str = WB, fmtp: str = "") -> str:
     return f"a=rtpmap:96 {name}\r\n" + (f"a=fmtp:96 {fmtp}\r\n" if fmtp else "")
 
 
+# Bits before the speech, as (mode request, frame header), and the speech
+# bits of a frame at the highest bitrate.
+_HEADER = {"aligned": (8, 8), "efficient": (4, 6)}
+_SPEECH = {WB: 477, NB: 244}
+
+
+def one_packet(payloads: list[bytes], codec: str, packing: str) -> bytes:
+    """The frames of several payloads of one frame each, in one payload."""
+    request, header = _HEADER[packing]
+    bits = [f"{int.from_bytes(p, 'big'):0{8 * len(p)}b}" for p in payloads]
+    headers = [b[request : request + header] for b in bits]
+    speech = [b[request + header :] for b in bits]
+    if packing == "efficient":  # no padding between the frames
+        speech = [s[: _SPEECH[codec]] for s in speech]
+    # The first bit of a header says that another frame follows.
+    headers = ["1" + h[1:] for h in headers[:-1]] + headers[-1:]
+    packet = bits[0][:request] + "".join(headers) + "".join(speech)
+    packet += "0" * (-len(packet) % 8)
+    return int(packet, 2).to_bytes(len(packet) // 8, "big")
+
+
 class Phone:
     """A phone written by hand: it offers what a test says and echoes its audio.
 
     ``payloads`` holds the RTP payloads it received, ``requests`` the
-    requests the other side sent inside the call.
+    requests the other side sent inside the call. ``join``, when set, makes
+    one payload of every two it echoes, and ``cut`` is the number of bytes
+    it keeps of each.
     """
 
     _calls = itertools.count(1)
@@ -60,6 +81,19 @@ class Phone:
         self._cseq = 0
         self._to = f"<sip:bot@{own}>"
         self._media = ""
+        self.join = None
+        self.cut: int | None = None
+        self._held: list[bytes] = []
+        self._sequence = itertools.count()
+
+    def _echo(self, packet: bytes, addr):
+        self._held.append(packet[12:])
+        if self.join and len(self._held) < 2:
+            return
+        payload = self.join(self._held) if self.join else self._held[0]
+        self._held = []
+        sequence = (next(self._sequence) & 0xFFFF).to_bytes(2, "big")
+        self._rtp.sendto(packet[:2] + sequence + packet[4:12] + payload[: self.cut], addr)
 
     async def open(self):
         loop = asyncio.get_running_loop()
@@ -72,7 +106,7 @@ class Phone:
         class Rtp(asyncio.DatagramProtocol):
             def datagram_received(self, data, addr):
                 phone.payloads.append(data[12:])
-                phone._rtp.sendto(data, addr)
+                phone._echo(data, addr)
 
         local = ("127.0.0.1", 0)
         self._sip, _ = await loop.create_datagram_endpoint(Sip, local_addr=local)
@@ -85,7 +119,7 @@ class Phone:
         self._rtp.close()
 
     def _sdp(self) -> str:
-        types = "96 0" if "a=rtpmap:96" in self._media and PCMU in self._media else "96"
+        types = " ".join(pt for pt in ("96", "0") if f"a=rtpmap:{pt} " in self._media)
         return (
             f"v=0\r\no=- 1 {self._cseq} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\n"
             f"t=0 0\r\nm=audio {self.rtp_port} RTP/AVP {types}\r\n{self._media}"
@@ -314,3 +348,79 @@ async def test_holding_a_call_offers_the_packing_it_has(phone):
     hand.payloads.clear()
     assert await carries(received, received, 440)
     assert {len(p) for p in hand.payloads} == {62}
+
+
+@pytest.mark.parametrize("codec", [WB, NB])
+@pytest.mark.parametrize("ptime", [30, 40, 60])
+async def test_amr_keeps_its_packet_time_whatever_is_offered(phone, codec, ptime):
+    hand, received, _status, answer = await phone(amr_line(codec) + f"a=ptime:{ptime}\r\n")
+
+    assert "a=ptime:20\r\n" in answer
+    assert await carries(received, received, 440)
+    assert {len(p) for p in hand.payloads} == {61 if codec == WB else 32}
+
+
+PTIME_40 = "a=ptime:40\r\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "ptime"),
+    [
+        (amr_line(WB), amr_line(WB) + PTIME_40, 20),
+        (PCMU + PTIME_40, amr_line(WB) + PTIME_40, 20),
+        (PCMU + PTIME_40, amr_line(NB) + PTIME_40, 20),
+        (PCMU + PTIME_40, amr_line(NB), 20),
+        (amr_line(NB) + PTIME_40, PCMU + PTIME_40, 40),
+    ],
+    ids=["amr-wb", "pcmu to amr-wb", "pcmu to amr", "pcmu to amr, no ptime", "amr to pcmu"],
+)
+async def test_audio_flows_after_a_packet_time_is_renegotiated(phone, before, after, ptime):
+    hand, received, _status, _answer = await phone(before)
+
+    status, answer = await hand.invite(after)
+    assert status == 200
+    assert f"a=ptime:{ptime}\r\n" in answer
+    await asyncio.sleep(0.5)
+    assert await carries(received, received, 440)
+
+
+async def test_an_account_with_another_packet_time_can_use_amr(local_stack):
+    agent, own, invites = local_stack
+    caller = await agent("a", audio_codecs=(WB,), extra_params=("ptime=40",))
+    callee = await agent("b", audio_codecs=(WB,))
+    callee.on_incoming(lambda incoming: asyncio.ensure_future(incoming.answer()))
+
+    placed = await caller.dial(f"sip:b@{own}")
+    await placed.wait_established()
+    await asyncio.sleep(0.5)
+
+    assert "a=ptime:40" in invites.sent[0]
+    assert placed.audio.info().tx_ptime_ms == 20
+    await placed.hangup()
+
+
+@pytest.mark.parametrize("codec", [WB, NB])
+@pytest.mark.parametrize("packing", ["efficient", "aligned"])
+async def test_every_frame_of_a_packet_is_played(phone, codec, packing):
+    fmtp = "octet-align=1" if packing == "aligned" else ""
+    hand, received, _status, _answer = await phone(amr_line(codec, fmtp))
+
+    hand.join = lambda payloads: one_packet(payloads, codec, packing)
+    await asyncio.sleep(0.2)
+    assert await carries(received, received, 440)
+
+
+@pytest.mark.parametrize("codec", [WB, NB])
+@pytest.mark.parametrize("fmtp", ["", "octet-align=1"])
+async def test_a_packet_cut_short_is_not_played(phone, codec, fmtp):
+    hand, received, _status, _answer = await phone(amr_line(codec, fmtp))
+
+    for size in (1, 2, 10, len(hand.payloads[0]) - 1):
+        hand.cut = size
+        await asyncio.sleep(0.3)  # what was on its way is played
+        drain(received)
+        await asyncio.sleep(0.2)
+        assert received.audio.read(1 << 16) == b"", size
+
+    hand.cut = None
+    assert await carries(received, received, 440)
