@@ -18,6 +18,7 @@ pytest.importorskip("baresip._native")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "unit"))
 
+from built_modules import HAS_AMR
 from pcm_helpers import carries
 from test_telephony_gates import capture_sip_trace, fs_cli
 
@@ -84,6 +85,7 @@ async def test_an_l16_call_to_the_switch_carries_audio(rate):
         await runtime.close()
 
 
+@pytest.mark.skipif(not HAS_AMR, reason="this build has no AMR")
 @pytest.mark.parametrize(("codec", "rate"), [("amr", 8000), ("amr-wb", 16000)])
 @pytest.mark.parametrize("caller", ["us", "the switch"])
 async def test_an_amr_call_with_the_switch_carries_audio(codec, rate, caller):

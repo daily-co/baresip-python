@@ -52,9 +52,10 @@ def test_another_openssl_release_is_not_covered_by_the_wrong_license():
     assert unlicensed(["libcrypto-10df3c67.so.3.2.2"], SHIPPED) == ["libcrypto-10df3c67.so.3.2.2"]
 
 
-def test_a_wheel_without_the_license_files_is_reported():
-    own = ["baresip_python-1.0.dist-info/licenses/LICENSE"]
-    assert unlicensed(["libvpx.12.dylib"], own) == ["libvpx.12.dylib"]
+@pytest.mark.parametrize("folder", ["opus", "libvpx", "opencore-amr", "vo-amrwbenc"])
+def test_the_license_of_a_codec_linked_into_the_extension_is_required(folder):
+    shipped = [name for name in SHIPPED if f"/{folder}/" not in name]
+    assert unlicensed([], shipped) == [folder]
 
 
 def test_every_license_folder_named_exists():

@@ -149,6 +149,11 @@ def test_the_extra_modules_are_named_for_the_module_table():
     assert '#define BP_EXTRA_MODULES "amr", "sndfile", NULL\n' in header
 
 
+def test_a_debug_module_is_not_loaded_even_when_asked_for_as_an_extra():
+    header = extra_modules_header({"cons", "menu", "stdio", "amr"})
+    assert '#define BP_EXTRA_MODULES "amr", NULL\n' in header
+
+
 def test_without_extra_modules_the_table_gets_nothing():
     assert extra_modules_header(set()).endswith("#define BP_EXTRA_MODULES NULL\n")
 

@@ -149,8 +149,9 @@ async def offers_amr() -> None:
         raise SystemExit(f"wheel_smoke: the wheel does not offer{','.join(missing)}")
 
 
-# The folder of third_party/licenses for each library the wheel tools put
-# beside the extension. auditwheel and delocate keep the start of the name
+# The folder of third_party/licenses for each library in the wheels: put
+# beside the extension by the wheel tools or, as the codecs are on Linux,
+# linked into it. auditwheel and delocate keep the start of the name
 # and the version: libcrypto-10df3c67.so.1.1.1k, libcrypto.3.dylib.
 LICENSE_FOLDERS = (
     (re.compile(r"lib(crypto|ssl)\b.*\.so\.1\.1"), "openssl-1.1.1k-el8"),
@@ -164,18 +165,22 @@ LICENSE_FOLDERS = (
 
 
 def unlicensed(libraries: Iterable[str], license_files: Iterable[str]) -> list[str]:
-    """The bundled libraries whose license folder the wheel does not have."""
+    """The bundled libraries without a license folder, then the folders missing.
+
+    Nothing in a wheel shows which libraries were linked into the
+    extension, so every wheel has to have every folder.
+    """
+    unknown = [
+        library
+        for library in libraries
+        if not any(pattern.match(library) for pattern, _ in LICENSE_FOLDERS)
+    ]
     folders = {Path(name).parent.name for name in license_files if "/licenses/" in name}
-    missing = []
-    for library in libraries:
-        folder = next((f for pattern, f in LICENSE_FOLDERS if pattern.match(library)), None)
-        if folder not in folders:
-            missing.append(library)
-    return missing
+    return unknown + sorted({folder for _, folder in LICENSE_FOLDERS} - folders)
 
 
 def carries_the_licenses(pkg_dir: Path) -> None:
-    """Fail if a library was bundled without its license."""
+    """Fail if the wheel lacks the license of a library in it."""
     bundled = [*pkg_dir.glob(".dylibs/*"), *pkg_dir.parent.glob("baresip_python.libs/*")]
     files = [str(f) for f in importlib.metadata.files("baresip-python") or ()]
     missing = unlicensed((library.name for library in bundled), files)

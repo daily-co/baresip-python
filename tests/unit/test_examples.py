@@ -18,6 +18,8 @@ import pytest
 
 pytest.importorskip("baresip._native")
 
+from built_modules import HAS_AMR
+
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
@@ -39,10 +41,8 @@ def test_transfer_with_context():
     assert "desk: context: caller=Dana, reason=refund, order=A-1042" in out
 
 
+@pytest.mark.skipif(not HAS_AMR, reason="this build has no AMR")
 def test_amr_wideband():
-    built = EXAMPLES.parent / ".native" / "include" / "bp_extra_modules.h"
-    if not built.exists() or '"amr"' not in built.read_text():
-        pytest.skip("this build has no AMR")
     out = run("13_amr_wideband.py")
     assert "audio: 16000 Hz (wideband, AMR-WB)" in out
     assert "s of the far end's audio" in out and "echoed 0.0 s" not in out

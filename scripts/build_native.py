@@ -236,7 +236,7 @@ def extra_modules_header(extras: set[str]) -> str:
     header adds the requested ones to it. Debug modules are never in it,
     so compiling them in does not start them.
     """
-    names = "".join(f'"{name}", ' for name in sorted(extras))
+    names = "".join(f'"{name}", ' for name in sorted(extras - set(DEBUG_MODULES)))
     return (
         "/* Written by scripts/build_native.py. The modules added with\n"
         " * --extra-modules, for the module table in shim.c. */\n"
