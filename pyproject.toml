@@ -11,12 +11,14 @@ requires-python = ">=3.11"
 authors = [{ name = "rajneeshksoni", email = "soni.rajneesh@gmail.com" }]
 license = "BSD-2-Clause"
 # The statically bundled libre/libbaresip are BSD-3; their notices ship in
-# every distribution alongside our own license.
+# every distribution alongside our own license, and so do those of the
+# libraries the wheels bundle (third_party/licenses/README.md).
 license-files = [
     "LICENSE",
     "third_party/re/LICENSE",
     "third_party/baresip/LICENSE",
     "third_party/libg722/LICENSE",
+    "third_party/licenses/*/*",
 ]
 keywords = [
     "sip",

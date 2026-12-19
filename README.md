@@ -508,5 +508,6 @@ are BSD-3-Clause; their notices ship with every distribution. Built wheels addit
 bundle [OpenSSL](https://openssl-library.org/), [libopus](https://opus-codec.org/),
 [libvpx](https://www.webmproject.org/), and
 [libg722](https://github.com/sippy/libg722) — and, on Linux, ALSA's
-[libasound](https://www.alsa-project.org/) — under their respective licenses; see
+[libasound](https://www.alsa-project.org/) — under their respective licenses, which every
+wheel carries ([third_party/licenses](third_party/licenses/README.md)); see
 [docs/UPGRADING.md](docs/UPGRADING.md) for how security releases in those propagate here.

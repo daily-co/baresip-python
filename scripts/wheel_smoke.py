@@ -10,14 +10,18 @@ Runs in the clean per-wheel test environment cibuildwheel creates: imports
 the installed package (never the source tree), audits the installed
 extension's linkage — the GPL release gate: a wheel that links ffmpeg/x264
 must never be published — drives one full Runtime start/close cycle, and
-checks that the bundled libre was built with the carried patches.
+checks that the bundled libre was built with the carried patches and that
+the wheel has the license of every library in it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
+import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -72,6 +76,7 @@ def main() -> None:
 
     asyncio.run(cycle())
     carries_the_patch_texts()
+    carries_the_licenses(pkg_dir)
     print("wheel_smoke: OK")
 
 
@@ -100,6 +105,41 @@ def carries_the_patch_texts() -> None:
         raise SystemExit(
             f"wheel_smoke: the bundled libre lacks {missing}; "
             "it was built without third_party/patches"
+        )
+
+
+# The folder of third_party/licenses for each library the wheel tools put
+# beside the extension. auditwheel and delocate keep the start of the name
+# and the version: libcrypto-10df3c67.so.1.1.1k, libcrypto.3.dylib.
+LICENSE_FOLDERS = (
+    (re.compile(r"lib(crypto|ssl)\b.*\.so\.1\.1"), "openssl-1.1.1k-el8"),
+    (re.compile(r"lib(crypto|ssl)\.3\.dylib"), "openssl-3"),
+    (re.compile(r"libopus\b"), "opus"),
+    (re.compile(r"libvpx\b"), "libvpx"),
+    (re.compile(r"libasound\b"), "alsa-lib"),
+)
+
+
+def unlicensed(libraries: Iterable[str], license_files: Iterable[str]) -> list[str]:
+    """The bundled libraries whose license folder the wheel does not have."""
+    folders = {Path(name).parent.name for name in license_files if "/licenses/" in name}
+    missing = []
+    for library in libraries:
+        folder = next((f for pattern, f in LICENSE_FOLDERS if pattern.match(library)), None)
+        if folder not in folders:
+            missing.append(library)
+    return missing
+
+
+def carries_the_licenses(pkg_dir: Path) -> None:
+    """Fail if a library was bundled without its license."""
+    bundled = [*pkg_dir.glob(".dylibs/*"), *pkg_dir.parent.glob("baresip_python.libs/*")]
+    files = [str(f) for f in importlib.metadata.files("baresip-python") or ()]
+    missing = unlicensed((library.name for library in bundled), files)
+    if missing:
+        raise SystemExit(
+            f"wheel_smoke: no license for {missing}; add it to third_party/licenses "
+            "and to LICENSE_FOLDERS"
         )
 
 

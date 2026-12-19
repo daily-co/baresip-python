@@ -13,6 +13,8 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   **A build that has `sndfile` now records both directions of every call** to WAV files, in the
   working directory or the folder `snd_path` names; leave the module out if you do not want that.
   The published wheels do not have it.
+- The wheels carry the license texts of the libraries bundled in them: OpenSSL, libopus, libvpx
+  and, on Linux, ALSA's libasound.
 
 ## [0.8.3] - 2026-12-15
 

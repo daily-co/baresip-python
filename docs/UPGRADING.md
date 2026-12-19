@@ -63,3 +63,7 @@ ship:
   and baresip.
 - A relevant advisory triggers a patch release of baresip-python with the updated dependency,
   independent of the normal release cadence.
+
+Each bundled library's license texts are in `third_party/licenses/`, copied from the release the
+wheels are built from. Bundling another library, or a release under another license, means
+updating that folder; `scripts/wheel_smoke.py` fails a wheel with a library it does not cover.
