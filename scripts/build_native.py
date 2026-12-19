@@ -203,6 +203,32 @@ def check_completeness(actual: set[str], expected: set[str]) -> None:
         raise BuildPolicyError("module set mismatch:\n" + "\n".join(parts))
 
 
+#: What cmake records for each AMR header folder, and what it belongs to.
+_AMR_HEADERS = {
+    "NB_INCLUDE_DIR": "AMR-NB (opencore-amrnb)",
+    "WB_DEC_INCLUDE_DIR": "AMR-WB decoding (opencore-amrwb)",
+    "WB_ENC_INCLUDE_DIR": "AMR-WB encoding (vo-amrwbenc)",
+}
+
+
+def check_amr_codecs(cmake_cache: str) -> None:
+    """Fail unless the amr module was built with both of its codecs.
+
+    The module builds with whichever codec's headers are installed and
+    says nothing about the other, so the module set alone does not show
+    that one is missing.
+    """
+    missing = [
+        what
+        for name, what in _AMR_HEADERS.items()
+        if not regex.search(rf"^{name}:PATH=(?!.*-NOTFOUND$).+$", cmake_cache, regex.MULTILINE)
+    ]
+    if missing:
+        raise BuildPolicyError(
+            f"the amr module was built without {', '.join(missing)}: the headers were not found"
+        )
+
+
 def extra_modules_header(extras: set[str]) -> str:
     """The generated header naming the modules that ``--extra-modules`` added.
 
@@ -464,6 +490,8 @@ def build(
     check_gpl_modules(enabled, extras)
     check_gpl_link_lines(_collect_link_texts(bs_build), extras)
     check_completeness(enabled, expected)
+    if "amr" in enabled:
+        check_amr_codecs((bs_build / "CMakeCache.txt").read_text())
 
     # --- artifacts ---
     libre_a = prefix / "lib" / "libre.a"

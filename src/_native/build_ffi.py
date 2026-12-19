@@ -266,7 +266,17 @@ else:
     # -lasound is the alsa speaker/mic driver module's dependency.
     _extra_link_args += ["-lresolv", "-lpthread", "-lasound"]
 
-# Builds with extra baresip modules need their external libraries on the
+# The amr module's libraries, when the build has it: opencore-amr for both
+# codecs, except AMR-WB encoding, which is vo-amrwbenc's.
+_extra_modules = NATIVE_PREFIX / "include" / "bp_extra_modules.h"
+if _extra_modules.exists() and '"amr"' in _extra_modules.read_text():
+    _extra_link_args += ["-lopencore-amrnb", "-lopencore-amrwb", "-lvo-amrwbenc", "-lm"]
+    for _formula in ("opencore-amr", "vo-amrwbenc"):
+        _dir = _brew_lib_dir(_formula)
+        if _dir:
+            _library_dirs.append(str(_dir))
+
+# Builds with other extra baresip modules need their external libraries on the
 # link line (e.g. BP_EXTRA_LIBS="-lsndfile" for extra_modules="sndfile"):
 # the module code sits in libbaresip.a either way, and its symbols must
 # resolve when the extension links.

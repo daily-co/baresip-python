@@ -70,6 +70,11 @@ uv sync --group dev
 make native ext
 ```
 
+The wheels also have the AMR codecs, which a source build leaves out unless asked. Install
+their libraries (`apt install libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev`,
+or `brew install opencore-amr vo-amrwbenc`) and build with
+`BARESIP_EXTRA_MODULES=amr make native ext`.
+
 Everything below runs against the bundled FreeSWITCH bench — a docker compose setup with
 test users (`1001`/`1002`, password `bench1234`) and an echo service at extension `9196`
 (see [bench/README.md](bench/README.md)):

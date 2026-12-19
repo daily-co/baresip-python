@@ -10,8 +10,9 @@ Runs in the clean per-wheel test environment cibuildwheel creates: imports
 the installed package (never the source tree), audits the installed
 extension's linkage — the GPL release gate: a wheel that links ffmpeg/x264
 must never be published — drives one full Runtime start/close cycle, and
-checks that the bundled libre was built with the carried patches and that
-the wheel has the license of every library in it.
+checks that the bundled libre was built with the carried patches, that both
+AMR codecs are offered, and that the wheel has the license of every library
+in it.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ def main() -> None:
             await carries_patches(runtime)
         finally:
             await runtime.close()
+        await offers_amr()
 
     async def carries_patches(runtime) -> None:
         """Fail if the wheel's libre lacks the carried sips: patch.
@@ -108,6 +110,43 @@ def carries_the_patch_texts() -> None:
         )
 
 
+async def offers_amr() -> None:
+    """Fail if a call cannot offer both AMR codecs.
+
+    They are an extra module, so a wheel built without it, or with the
+    libraries of only one of them, would work in every other respect.
+    """
+    import baresip
+
+    offers: asyncio.Queue = asyncio.Queue()
+
+    class Phone(asyncio.DatagramProtocol):
+        def datagram_received(self, data, addr):
+            offers.put_nowait(data.decode(errors="replace"))
+
+    loop = asyncio.get_running_loop()
+    phone, _ = await loop.create_datagram_endpoint(Phone, local_addr=("127.0.0.1", 0))
+    runtime = baresip.Runtime()
+    await runtime.start(baresip.Config(net_interface="127.0.0.1"))
+    try:
+        account = baresip.Account(
+            user="smoke",
+            password="",
+            domain="smoke.invalid",
+            reg_interval=0,
+            audio_codecs=("amr-wb/16000/1", "amr"),
+        )
+        ua = await baresip.UserAgent.create(runtime, account)
+        await ua.dial(f"sip:phone@127.0.0.1:{phone.get_extra_info('sockname')[1]}")
+        offer = await asyncio.wait_for(offers.get(), 10)
+    finally:
+        await runtime.close()
+        phone.close()
+    missing = [codec for codec in (" AMR-WB/16000", " AMR/8000") if codec not in offer]
+    if missing:
+        raise SystemExit(f"wheel_smoke: the wheel does not offer{','.join(missing)}")
+
+
 # The folder of third_party/licenses for each library the wheel tools put
 # beside the extension. auditwheel and delocate keep the start of the name
 # and the version: libcrypto-10df3c67.so.1.1.1k, libcrypto.3.dylib.
@@ -117,6 +156,8 @@ LICENSE_FOLDERS = (
     (re.compile(r"libopus\b"), "opus"),
     (re.compile(r"libvpx\b"), "libvpx"),
     (re.compile(r"libasound\b"), "alsa-lib"),
+    (re.compile(r"libopencore-amr[nw]b\b"), "opencore-amr"),
+    (re.compile(r"libvo-amrwbenc\b"), "vo-amrwbenc"),
 )
 
 

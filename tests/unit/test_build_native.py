@@ -23,6 +23,7 @@ from build_native import (
     DEFAULT_MODULES,
     PLATFORM_MODULES,
     BuildPolicyError,
+    check_amr_codecs,
     check_completeness,
     check_gpl_link_lines,
     check_gpl_modules,
@@ -150,3 +151,23 @@ def test_the_extra_modules_are_named_for_the_module_table():
 
 def test_without_extra_modules_the_table_gets_nothing():
     assert extra_modules_header(set()).endswith("#define BP_EXTRA_MODULES NULL\n")
+
+
+# --- AMR: both codecs or none ----------------------------------------------------
+
+AMR_CACHE = """\
+NB_INCLUDE_DIR:PATH=/usr/include
+WB_DEC_INCLUDE_DIR:PATH=/usr/include
+WB_ENC_INCLUDE_DIR:PATH=/usr/include
+"""
+
+
+def test_a_build_with_both_amr_codecs_passes():
+    check_amr_codecs(AMR_CACHE)
+
+
+@pytest.mark.parametrize("header", ["NB_INCLUDE_DIR", "WB_DEC_INCLUDE_DIR", "WB_ENC_INCLUDE_DIR"])
+def test_a_build_missing_one_amr_library_fails(header):
+    cache = AMR_CACHE.replace(f"{header}:PATH=/usr/include", f"{header}:PATH={header}-NOTFOUND")
+    with pytest.raises(BuildPolicyError, match="AMR-"):
+        check_amr_codecs(cache)

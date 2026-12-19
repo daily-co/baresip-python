@@ -33,6 +33,9 @@ SHIPPED = [
         "libssl.3.dylib",
         "libopus.0.dylib",
         "libvpx.12.dylib",
+        "libopencore-amrnb.0.dylib",
+        "libopencore-amrwb.0.dylib",
+        "libvo-amrwbenc.0.dylib",
     ],
 )
 def test_a_library_the_wheels_bundle_has_its_license(library):
