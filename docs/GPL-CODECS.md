@@ -34,9 +34,14 @@ build you will see the ffmpeg libraries listed, which is the point.
 On macOS the same steps apply with `brew install ffmpeg`, plus the brew lib directory on
 the link line, e.g. `BP_EXTRA_LIBS="-L$(brew --prefix ffmpeg)/lib -lavcodec -lavutil"`.
 
-The supported non-GPL opt-ins (`sndfile` for compressed-audio file drivers,
-`in_band_dtmf` for in-band tone detection) use exactly the same mechanics:
-`BARESIP_EXTRA_MODULES="sndfile;in_band_dtmf"` and, for sndfile, `BP_EXTRA_LIBS=-lsndfile`.
+The supported non-GPL opt-ins use exactly the same mechanics, with
+`BARESIP_EXTRA_MODULES="sndfile;in_band_dtmf"` and, for sndfile, `BP_EXTRA_LIBS=-lsndfile`. A
+module that is built in is active in every call:
+
+- `sndfile` records both directions of every call to WAV files. They go to the process's
+  working directory, or to the folder `Config(extra_config_text="snd_path /some/folder\n")`
+  names. Leave it out of a build that must not record.
+- `in_band_dtmf` detects DTMF sent as tones in the audio.
 
 ## When is this GPL, actually?
 
