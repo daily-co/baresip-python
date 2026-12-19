@@ -39,6 +39,15 @@ def test_transfer_with_context():
     assert "desk: context: caller=Dana, reason=refund, order=A-1042" in out
 
 
+def test_amr_wideband():
+    built = EXAMPLES.parent / ".native" / "include" / "bp_extra_modules.h"
+    if not built.exists() or '"amr"' not in built.read_text():
+        pytest.skip("this build has no AMR")
+    out = run("13_amr_wideband.py")
+    assert "audio: 16000 Hz (wideband, AMR-WB)" in out
+    assert "s of the far end's audio" in out and "echoed 0.0 s" not in out
+
+
 def test_bridged_transfer():
     out = run("12_bridged_transfer.py")
     assert "bot: caller bridged with sip:agent@" in out

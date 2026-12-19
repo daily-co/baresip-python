@@ -40,7 +40,7 @@ asyncio.run(main())
 With [uv](https://docs.astral.sh/uv/) on the machine, an example runs straight from GitHub.
 Each example names the package it needs in its first lines, so uv fetches the wheel into its
 cache and runs the file; nothing is installed into your Python, and no clone is needed.
-Examples 11 and 12 need no server. The others call through a SIP server: your own account, as
+Examples 11, 12 and 13 need no server. The others call through a SIP server: your own account, as
 below, or the local test switch, which runs from a clone (the
 [first tutorial](tutorials/calls.md) starts it).
 
@@ -74,7 +74,7 @@ gets through a home or office router, and they call only the addresses you name 
 line that says what to check; [Troubleshooting](#troubleshooting) has more on each.
 
 The rest of this page is about the repository: building it from source, the local FreeSWITCH
-test switch, and the twelve examples, which are the tutorial.
+test switch, and the thirteen examples, which are the tutorial.
 
 <!-- readme: Quick start -->
 

@@ -86,7 +86,7 @@ make bench-up
 The examples are the tutorial, written to be read in order. Each is self-contained and
 heavily commented. They take their settings from environment variables, listed in each
 example's docstring; the account ones (`SIP_USER`, `SIP_PASS`, `SIP_DOMAIN`) default to the
-bench. Examples 11 and 12 need neither the bench nor any setting. `uv run examples/...` runs an
+bench. Examples 11, 12 and 13 need neither the bench nor any setting. `uv run examples/...` runs an
 example against the release on PyPI, which its first lines name; after building from source,
 `uv run python examples/...` runs it against your build instead.
 
@@ -201,6 +201,15 @@ other ends. It plays the caller, the bot and the agent in one process, with no s
 
 ```
 uv run examples/12_bridged_transfer.py
+```
+
+**[13 — wideband audio with AMR-WB](examples/13_amr_wideband.py).** A call that offers AMR-WB
+and AMR-NB, the codecs of mobile phones, prints what was agreed, and echoes the far end's
+audio. With no settings a phone in the same process answers; its docstring has the command for
+a call through a SIP trunk:
+
+```
+uv run examples/13_amr_wideband.py
 ```
 
 ## Use from an AI assistant

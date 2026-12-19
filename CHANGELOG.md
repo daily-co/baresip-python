@@ -13,7 +13,7 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   them with `BARESIP_EXTRA_MODULES=amr` (see the README). The packing (bandwidth-efficient or
   octet-aligned) and the bitrates follow what the far end asks for, in each call by itself. A
   codec mode request (CMR) from the far end is ignored: the bitrate does not change during a
-  call.
+  call. Example 13 places a call with AMR-WB.
 
 ### Fixed
 
