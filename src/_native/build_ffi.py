@@ -28,10 +28,9 @@ from cffi import FFI
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_PREFIX = REPO_ROOT / ".native"
-BARESIP_SRC = REPO_ROOT / "third_party" / "baresip"
 
 LIBRE_A = NATIVE_PREFIX / "lib" / "libre.a"
-LIBBARESIP_A = BARESIP_SRC / "build" / "libbaresip.a"
+LIBBARESIP_A = NATIVE_PREFIX / "lib" / "libbaresip.a"
 LIBG722_A = NATIVE_PREFIX / "lib" / "libg722.a"
 
 
@@ -322,7 +321,6 @@ ffi.set_source(
         str(Path(__file__).parent),
         str(NATIVE_PREFIX / "include"),
         str(NATIVE_PREFIX / "include" / "re"),
-        str(BARESIP_SRC / "include"),
     ],
     library_dirs=_library_dirs,
     extra_compile_args=_extra_compile_args,

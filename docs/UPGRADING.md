@@ -33,11 +33,11 @@ baresip and libre are released in lockstep; always bump both to the same version
 
 ## Carried patches
 
-The bundled libre is not identical to upstream's release: the build applies the patches under
-`third_party/patches/<library>/`, in name order, to a copy of the library staged under the build
-prefix (`scripts/build_native.py`). The submodule checkout stays as upstream released it. A
-patch that no longer applies fails the build, and `tests/unit/test_carried_patches.py` applies
-every patch to the pinned commit.
+The bundled libre and baresip are not identical to upstream's releases: the build applies the
+patches under `third_party/patches/<library>/`, in name order, to a copy of the library staged
+under the build prefix (`scripts/build_native.py`). The submodule checkout stays as upstream
+released it. A patch that no longer applies fails the build, and
+`tests/unit/test_carried_patches.py` applies every patch to the pinned commit.
 
 | Patch | What it does | Why it is carried | Goes when |
 |---|---|---|---|
@@ -46,6 +46,7 @@ every patch to the pinned commit.
 | `re/0003-sip-tls-prove-dialog-host-on-ip-next-hop.patch` | A request inside a call whose next hop is given by IP address, sent over a new TLS connection, accepts a server certificate valid for that address or for the host name the call was configured with. Upstream checks the address only. | Proxies Record-Route with a bare address and certificates name hosts, so once a call's connection had closed its BYE, re-INVITE or REFER was never sent. Not yet offered upstream. | A release verifies such a connection against the dialog's host. |
 | `re/0004-sip-udp-keepalive.patch` | Sends a double CRLF every 15 seconds to each address a SIP request went to over UDP, for 65 minutes after the last one; a response starts none. Adds `sip_keepalive_udp_refresh()` to start or extend that for a live call. Keeps at most 32 addresses per socket; a new one replaces the one that ends first. | A NAT drops a UDP mapping after 30 to 120 seconds of silence, so a server's BYE on a quiet call, or a call to a registered account between refreshes, never arrived. Upstream keeps a UDP path alive only for a registration whose registrar asks for it (RFC 5626). | Upstream keeps the UDP path of a dialog and of a plain registration alive itself. |
 | `re/0005-sip-tcp-tls-ping.patch` | Sends a double CRLF on every established TCP and TLS connection every 20 seconds, asking for no answer; sending it restarts the connection's idle timer, so this side closes no connection for being quiet. | A connection that receives nothing for 900 seconds is closed, and a NAT or far end may drop a quiet one sooner; a call's connection is quiet between the ACK and the BYE, so the far end's BYE was lost. Upstream's keepalive (RFC 5626) runs only for a registration whose registrar asks for it, and closes a connection whose peer does not reply. | Upstream keeps a dialog's connection alive itself, without requiring a reply. |
+| `baresip/0001-amr-negotiate-per-call.patch` | Keeps AMR's packing per call, repeats the far end's `octet-align` and `mode-set` in what we send, follows a change of them in a re-INVITE, and leaves AMR out of an answer to an offer with `crc`, `robust-sorting` or `interleaving`. The decoder is given the far end's parameters. | Upstream keeps the packing in the codec, which every call shares: one call's octet-aligned packing reached another call's offer, and an answer lacked the `octet-align=1` it has to repeat (RFC 4867, 8.3.1). Not yet offered upstream. | A release negotiates AMR per call. |
 
 A patch is a standing cost: every bump has to check that it still applies and is still
 needed. Add one only for a fix upstream has declined or not yet released, name its origin in

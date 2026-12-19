@@ -38,7 +38,7 @@ CXX_LIB = regex.compile(r"lib(?:stdc\+\+|c\+\+)\.")
 
 def default_artifacts() -> list[Path]:
     candidates: list[Path] = []
-    bs_build = REPO_ROOT / "third_party" / "baresip" / "build"
+    bs_build = REPO_ROOT / ".native" / "src" / "baresip" / "build"
     for name in ("baresip", "test/selftest"):
         path = bs_build / name
         if path.exists():
