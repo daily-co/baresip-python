@@ -11,8 +11,8 @@ the installed package (never the source tree), audits the installed
 extension's linkage — the GPL release gate: a wheel that links ffmpeg/x264
 must never be published — drives one full Runtime start/close cycle, and
 checks that the bundled libre was built with the carried patches, that both
-AMR codecs are offered, and that the wheel has the license of every library
-in it.
+AMR codecs are offered, that the AMR-WB encoder is the patched one, and that
+the wheel has the license of every library in it.
 """
 
 from __future__ import annotations
@@ -78,7 +78,15 @@ def main() -> None:
 
     asyncio.run(cycle())
     carries_the_patch_texts()
-    carries_the_licenses(pkg_dir)
+    bundled = [
+        library.name
+        for library in (
+            *pkg_dir.glob(".dylibs/*"),
+            *pkg_dir.parent.glob("baresip_python.libs/*"),
+        )
+    ]
+    check_amr_wb_encoder(bundled)
+    carries_the_licenses(bundled)
     print("wheel_smoke: OK")
 
 
@@ -151,8 +159,9 @@ async def offers_amr() -> None:
 
 # The folder of third_party/licenses for each library in the wheels: put
 # beside the extension by the wheel tools or, as the codecs are on Linux,
-# linked into it. auditwheel and delocate keep the start of the name
-# and the version: libcrypto-10df3c67.so.1.1.1k, libcrypto.3.dylib.
+# linked into it (vo-amrwbenc on macOS too). auditwheel and delocate keep
+# the start of the name and the version: libcrypto-10df3c67.so.1.1.1k,
+# libcrypto.3.dylib.
 LICENSE_FOLDERS = (
     (re.compile(r"lib(crypto|ssl)\b.*\.so\.1\.1"), "openssl-1.1.1k-el8"),
     (re.compile(r"lib(crypto|ssl)\.3\.dylib"), "openssl-3"),
@@ -179,11 +188,20 @@ def unlicensed(libraries: Iterable[str], license_files: Iterable[str]) -> list[s
     return unknown + sorted({folder for _, folder in LICENSE_FOLDERS} - folders)
 
 
-def carries_the_licenses(pkg_dir: Path) -> None:
+def check_amr_wb_encoder(libraries: Iterable[str]) -> None:
+    """Fail if the wheel has the machine's vo-amrwbenc.
+
+    The wheels link a patched, static build of it into the extension
+    (scripts/build_vo_amrwbenc.sh); one beside the extension is unpatched.
+    """
+    if any(library.startswith("libvo-amrwbenc") for library in libraries):
+        raise SystemExit("wheel_smoke: the wheel bundles an unpatched vo-amrwbenc")
+
+
+def carries_the_licenses(bundled: list[str]) -> None:
     """Fail if the wheel lacks the license of a library in it."""
-    bundled = [*pkg_dir.glob(".dylibs/*"), *pkg_dir.parent.glob("baresip_python.libs/*")]
     files = [str(f) for f in importlib.metadata.files("baresip-python") or ()]
-    missing = unlicensed((library.name for library in bundled), files)
+    missing = unlicensed(bundled, files)
     if missing:
         raise SystemExit(
             f"wheel_smoke: no license for {missing}; add it to third_party/licenses "

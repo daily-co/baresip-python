@@ -32,6 +32,7 @@ NATIVE_PREFIX = REPO_ROOT / ".native"
 LIBRE_A = NATIVE_PREFIX / "lib" / "libre.a"
 LIBBARESIP_A = NATIVE_PREFIX / "lib" / "libbaresip.a"
 LIBG722_A = NATIVE_PREFIX / "lib" / "libg722.a"
+LIBVO_AMRWBENC_A = NATIVE_PREFIX / "lib" / "libvo-amrwbenc.a"
 
 
 def _brew_lib_dir(formula: str) -> Path | None:
@@ -266,10 +267,12 @@ else:
     _extra_link_args += ["-lresolv", "-lpthread", "-lasound"]
 
 # The amr module's libraries, when the build has it: opencore-amr for both
-# codecs, except AMR-WB encoding, which is vo-amrwbenc's.
+# codecs, except AMR-WB encoding, which is vo-amrwbenc's. The wheels have a
+# patched build of that one (scripts/build_vo_amrwbenc.sh).
 _extra_modules = NATIVE_PREFIX / "include" / "bp_extra_modules.h"
 if _extra_modules.exists() and '"amr"' in _extra_modules.read_text():
-    _extra_link_args += ["-lopencore-amrnb", "-lopencore-amrwb", "-lvo-amrwbenc", "-lm"]
+    _vo_amrwbenc = str(LIBVO_AMRWBENC_A) if LIBVO_AMRWBENC_A.exists() else "-lvo-amrwbenc"
+    _extra_link_args += ["-lopencore-amrnb", "-lopencore-amrwb", _vo_amrwbenc, "-lm"]
     for _formula in ("opencore-amr", "vo-amrwbenc"):
         _dir = _brew_lib_dir(_formula)
         if _dir:

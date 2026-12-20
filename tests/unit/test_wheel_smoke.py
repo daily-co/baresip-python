@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 
-"""The wheel check's license rule, on the names the wheel tools give libraries."""
+"""The wheel check's rules on the names the wheel tools give libraries."""
 
 import sys
 from pathlib import Path
@@ -14,7 +14,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from wheel_smoke import LICENSE_FOLDERS, unlicensed
+from wheel_smoke import LICENSE_FOLDERS, check_amr_wb_encoder, unlicensed
 
 LICENSES = REPO_ROOT / "third_party" / "licenses"
 SHIPPED = [
@@ -35,7 +35,6 @@ SHIPPED = [
         "libvpx.12.dylib",
         "libopencore-amrnb.0.dylib",
         "libopencore-amrwb.0.dylib",
-        "libvo-amrwbenc.0.dylib",
     ],
 )
 def test_a_library_the_wheels_bundle_has_its_license(library):
@@ -61,3 +60,9 @@ def test_the_license_of_a_codec_linked_into_the_extension_is_required(folder):
 def test_every_license_folder_named_exists():
     for _pattern, folder in LICENSE_FOLDERS:
         assert any((LICENSES / folder).iterdir())
+
+
+def test_an_amr_wb_encoder_beside_the_extension_is_refused():
+    check_amr_wb_encoder(["libopencore-amrwb.0.dylib"])
+    with pytest.raises(SystemExit, match="unpatched vo-amrwbenc"):
+        check_amr_wb_encoder(["libopencore-amrwb.0.dylib", "libvo-amrwbenc.0.dylib"])

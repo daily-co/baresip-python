@@ -12,8 +12,11 @@ carries them, with the licenses of baresip, libre and libg722, in
 | `opus` | libopus | yes, inside the extension | yes |
 | `libvpx` | libvpx | yes, inside the extension | yes |
 | `opencore-amr` | opencore-amr (AMR-NB, and AMR-WB decoding) | yes, inside the extension | yes |
-| `vo-amrwbenc` | vo-amrwbenc (AMR-WB encoding) | yes, inside the extension | yes |
+| `vo-amrwbenc` | vo-amrwbenc (AMR-WB encoding) | yes, inside the extension | yes, inside the extension |
 | `alsa-lib` | ALSA's libasound (AlmaLinux 8 `alsa-lib`) | yes | no |
+
+The wheels' vo-amrwbenc is changed from its release by the patches in
+`third_party/patches/vo-amrwbenc`.
 
 `scripts/wheel_smoke.py` checks every built wheel: a bundled library without a folder here
 fails the build.
