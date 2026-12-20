@@ -14,6 +14,9 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   octet-aligned) and the bitrates follow what the far end asks for, in each call by itself. A
   codec mode request (CMR) from the far end is ignored: the bitrate does not change during a
   call. Example 13 places a call with AMR-WB.
+  The bundled AMR-WB encoder is built from source with two fixes carried on top of its release:
+  one that keeps loud audio from being distorted (upstream's own, in no release yet), and one
+  that corrects the audio it produces at its two highest bitrates.
 
 ### Fixed
 
