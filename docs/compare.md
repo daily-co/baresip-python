@@ -42,7 +42,7 @@ no separate baresip, no system SIP stack and no compiler. The stack runs inside 
 A call is a Python object, an event is a typed callback, and audio is PCM bytes in memory:
 `call.audio.read()` returns what the far end sent, and `call.audio.write()` queues what it
 hears. The codecs are the same on every machine, because they come with the wheel: G.711,
-G.722, Opus and L16, and VP8 for video.
+G.722, Opus, AMR-NB, AMR-WB and L16, and VP8 for video.
 
 What a wrapper does better: `baresipy`'s 1.x pre-releases come with voice-bot helpers built
 in (text to speech, IVR menus, an HTTP/WebSocket gateway), and a wrapper uses an existing

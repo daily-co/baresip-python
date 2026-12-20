@@ -19,8 +19,9 @@ Three gates run inside every wheel build:
 - **Runtime smoke.** The same script imports the installed package in a clean environment and
   drives a full `Runtime` start/close cycle.
 
-The wheels bundle OpenSSL (grafted in by auditwheel/delocate) and libopus (compiled in
-statically on Linux, grafted on macOS). Security releases in either are our responsibility to
+The wheels bundle OpenSSL (grafted in by auditwheel/delocate), libopus, libvpx and
+opencore-amr (compiled in statically on Linux, grafted on macOS), and a patched vo-amrwbenc
+(compiled in statically on both). Security releases in any of them are our responsibility to
 re-ship — see `docs/UPGRADING.md`.
 
 macOS wheels currently require macOS 15: the bundled dylibs come from Homebrew bottles, which

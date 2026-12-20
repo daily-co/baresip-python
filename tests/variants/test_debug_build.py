@@ -8,8 +8,8 @@
 
 The interactive/debug modules (menu, stdio, cons) may be compiled into a
 local debugging build, but the production runtime must never activate them:
-the only module-load path is the fixed table in shim.c, which names exactly
-the default set. This test witnesses that from the outside. Against a
+the only module-load path is the table in shim.c, which names the default
+set and whatever ``--extra-modules`` added, and never a debug module. This test witnesses that from the outside. Against a
 default build — where the debug modules are not even compiled — it passes
 trivially, so it is safe to run anywhere.
 """

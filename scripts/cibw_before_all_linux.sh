@@ -8,11 +8,11 @@
 # the native build dependencies, then build the static libre/libbaresip
 # stack the extension links against.
 #
-# libopus and libvpx are built from source — static, -fPIC — so the codecs
-# are compiled into the extension itself. OpenSSL comes from the distro dev
-# package as shared libraries, which auditwheel grafts into the wheel. All
-# are ours to re-release when upstream ships a security fix
-# (docs/UPGRADING.md).
+# libopus, libvpx and the two AMR libraries are built from source — static,
+# -fPIC — so the codecs are compiled into the extension itself. OpenSSL
+# comes from the distro dev package as shared libraries, which auditwheel
+# grafts into the wheel. All are ours to re-release when upstream ships a
+# security fix (docs/UPGRADING.md).
 
 set -euo pipefail
 
@@ -20,6 +20,8 @@ OPUS_VERSION=1.5.2
 OPUS_SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
 VPX_VERSION=1.15.2
 VPX_SHA256=26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa
+OPENCORE_AMR_VERSION=0.1.6
+OPENCORE_AMR_SHA256=483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -55,6 +57,22 @@ cd "libvpx-${VPX_VERSION}"
     --disable-examples --disable-tools --disable-docs --disable-unit-tests
 make -j"$(nproc)"
 make install
+
+# opencore-amr encodes and decodes AMR-NB and decodes AMR-WB. Its sources are
+# C++ in name only: configure compiles them as C unless told otherwise, so
+# the extension needs no C++ runtime (check_linkage.py fails a wheel that
+# does).
+cd "$(mktemp -d)"
+curl -fsSLO "https://downloads.sourceforge.net/project/opencore-amr/opencore-amr/opencore-amr-${OPENCORE_AMR_VERSION}.tar.gz"
+echo "${OPENCORE_AMR_SHA256}  opencore-amr-${OPENCORE_AMR_VERSION}.tar.gz" | sha256sum -c -
+tar xzf "opencore-amr-${OPENCORE_AMR_VERSION}.tar.gz"
+cd "opencore-amr-${OPENCORE_AMR_VERSION}"
+./configure --prefix=/usr --libdir=/usr/lib64 --disable-shared --enable-static --with-pic
+make -j"$(nproc)"
+make install
+
+# vo-amrwbenc encodes AMR-WB.
+bash "${REPO_ROOT}/scripts/build_vo_amrwbenc.sh"
 
 # Any modern interpreter works here (the system python3 is too old); the
 # manylinux image guarantees this one exists. The build script's module

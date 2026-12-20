@@ -35,7 +35,7 @@ sources; "not documented" means the project's docs don't list the feature. For `
 |---|---|---|---|---|---|
 | Install | Binary wheels from PyPI, nothing else to install | No official wheel: build pjproject with SWIG. Community wheels exist, some built without sound or video | Pure-Python wheel | Pure-Python wheel | Pure-Python wheel, plus baresip and ffmpeg from the system's package manager |
 | asyncio API | Yes | No (callbacks) | No (threads) | Yes | No (threads) |
-| Audio codecs | G.711, G.722, Opus, L16 | G.711, G.722, Opus, Speex, iLBC, GSM, AMR, G.729 and more (build options) | G.711 (PCMU, PCMA) | G.711 (PCMU, PCMA) | Those of the installed baresip |
+| Audio codecs | G.711, G.722, Opus, AMR-NB, AMR-WB, L16 | G.711, G.722, Opus, Speex, iLBC, GSM, AMR, G.729 and more (build options) | G.711 (PCMU, PCMA) | G.711 (PCMU, PCMA) | Those of the installed baresip |
 | Video | VP8 | Yes (build option) | No | No | Not documented |
 | SIP over TLS / SRTP | Yes / yes (SDES; DTLS-SRTP by setting) | Yes / yes (SDES, DTLS) | No in 1.6.x (TLS in the 2.0 alpha) / not documented | TLS option in the code / not documented | 1.x only |
 | DTMF | Send and receive, RTP events or SIP INFO | Send and receive, RFC 2833 or SIP INFO | Receive only, RFC 2833 | Receive only, RFC 2833 and in-band | Sent in-band (0.1.5) or as RFC 4733 (1.x); received digits parsed from baresip's console output |
@@ -70,6 +70,11 @@ uv sync --group dev
 make native ext
 ```
 
+The wheels also have the AMR codecs, which a source build leaves out unless asked. Install
+their libraries (`apt install libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev`,
+or `brew install opencore-amr vo-amrwbenc`) and build with
+`BARESIP_EXTRA_MODULES=amr make native ext`.
+
 Everything below runs against the bundled FreeSWITCH bench — a docker compose setup with
 test users (`1001`/`1002`, password `bench1234`) and an echo service at extension `9196`
 (see [bench/README.md](bench/README.md)):
@@ -81,7 +86,7 @@ make bench-up
 The examples are the tutorial, written to be read in order. Each is self-contained and
 heavily commented. They take their settings from environment variables, listed in each
 example's docstring; the account ones (`SIP_USER`, `SIP_PASS`, `SIP_DOMAIN`) default to the
-bench. Examples 11 and 12 need neither the bench nor any setting. `uv run examples/...` runs an
+bench. Examples 11, 12 and 13 need neither the bench nor any setting. `uv run examples/...` runs an
 example against the release on PyPI, which its first lines name; after building from source,
 `uv run python examples/...` runs it against your build instead.
 
@@ -198,6 +203,15 @@ other ends. It plays the caller, the bot and the agent in one process, with no s
 uv run examples/12_bridged_transfer.py
 ```
 
+**[13 — wideband audio with AMR-WB](examples/13_amr_wideband.py).** A call that offers AMR-WB
+and AMR-NB, the codecs of mobile phones, prints what was agreed, and echoes the far end's
+audio. With no settings a phone in the same process answers; its docstring has the command for
+a call through a SIP trunk:
+
+```
+uv run examples/13_amr_wideband.py
+```
+
 ## Use from an AI assistant
 
 Two pieces, for two jobs: an agent skill helps a coding agent write baresip-python code, and
@@ -246,6 +260,16 @@ writes), and richer switching APIs are planned for a later release. What a "devi
 belongs to each driver: a WAV path for `aufile`, a tone frequency for `ausine`, the sound
 card for the hardware drivers (`coreaudio` on macOS, `alsa` on Linux), nothing at all for
 `aumem`.
+
+### AMR
+
+AMR-NB and AMR-WB are offered when the account names them, most preferred first:
+`Account(audio_codecs=("amr-wb", "amr", "pcmu"), ...)`. `call.audio.info()` has the sample rate
+that was agreed, 16000 for AMR-WB and 8000 for the others here. The packing
+(bandwidth-efficient or octet-aligned) and the bitrates are the far end's to choose, and audio
+is sent at the highest bitrate it allows. A codec mode request (CMR) from the far end is
+ignored: the bitrate does not change during a call. To limit the bitrate, the far end sends
+`mode-set` in its SDP.
 
 ## Custom headers
 
@@ -508,7 +532,10 @@ version with a `DeprecationWarning` before removal. The package is fully typed (
 BSD 2-Clause. Copyright (c) 2026, Daily. Bundled third-party components (libre, libbaresip)
 are BSD-3-Clause; their notices ship with every distribution. Built wheels additionally
 bundle [OpenSSL](https://openssl-library.org/), [libopus](https://opus-codec.org/),
-[libvpx](https://www.webmproject.org/), and
+[libvpx](https://www.webmproject.org/),
+[opencore-amr](https://sourceforge.net/projects/opencore-amr/),
+[vo-amrwbenc](https://sourceforge.net/projects/opencore-amr/), and
 [libg722](https://github.com/sippy/libg722) — and, on Linux, ALSA's
-[libasound](https://www.alsa-project.org/) — under their respective licenses; see
+[libasound](https://www.alsa-project.org/) — under their respective licenses, which every
+wheel carries ([third_party/licenses](third_party/licenses/README.md)); see
 [docs/UPGRADING.md](docs/UPGRADING.md) for how security releases in those propagate here.

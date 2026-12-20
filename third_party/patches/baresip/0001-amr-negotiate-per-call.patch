@@ -1,0 +1,628 @@
+amr: negotiate the packing and the modes per call
+
+The module kept the packing (octet-aligned or bandwidth-efficient) in the
+codec, which every call shares. The packing of one call then showed up in
+the next call's offer, and two calls with different packings could not both
+be decoded. The answer to an offer with octet-align=1 also lacked it, since
+it is written before the encoder exists, and a renegotiated fmtp was
+ignored.
+
+The packing is now kept in each encoder and decoder. A new packing or mode
+replaces them; the same one keeps them. The fmtp sent repeats the far end's
+octet-align and mode-set, in an answer and in a later offer of the same
+call, and the first offer has none (RFC 4867, 8.3.1). An offer with crc,
+robust-sorting or interleaving no longer matches: an answer has to repeat
+those or leave the codec out, and they are not implemented.
+
+The encoders take one 20 ms frame, so AMR now has that packet time of its
+own. With any other ptime in the far end's SDP, or in the account, nothing
+was sent.
+
+The decoders read as much as the frame's header announced, past the end of
+a shorter packet, and took the headers that follow the first one for speech.
+One decoder for both codecs now checks the length, drops a packet that is
+too short or has a reserved frame type, and plays every frame.
+
+A bandwidth-efficient AMR-NB packet of mode 0, 1 or 5 was one byte short,
+and lacked the last bit of the speech.
+
+audio: a codec's own ptime is not replaced by the far end's, and is the one
+that an answer, or a later offer in the same call, gives.
+
+audio: the decoder gets the far end's fmtp. It was given the rparams of the
+remote format, which are never set, and after a change of payload type the
+parameters of the local format. Of the other codec modules only aac reads
+them.
+
+Origin: written for baresip-python; not yet offered upstream.
+baresip is BSD-3-Clause; this patch is offered under the same terms.
+
+diff --git a/modules/amr/amr.c b/modules/amr/amr.c
+index b960c5d..eae458f 100644
+--- a/modules/amr/amr.c
++++ b/modules/amr/amr.c
+@@ -50,21 +50,33 @@
+ #endif
+ 
+ enum {
+-	FRAMESIZE_NB = 160
++	FRAMESIZE_NB = 160,
++	PTIME        = 20,          /**< Encoder frame size in [ms] */
++	SPEECH_MAX   = 60           /**< Speech bytes of a frame    */
++};
++
++
++/* Speech bits of each frame type (RFC 4867 3.6, 3GPP TS 26.101 and 26.201).
++ * A packet with a reserved type is dropped (RFC 4867 4.3.2). */
++static const int16_t speech_bits_nb[16] = {
++	95, 103, 118, 134, 148, 159, 204, 244, 39, -1, -1, -1, -1, -1, -1, 0
++};
++static const int16_t speech_bits_wb[16] = {
++	132, 177, 253, 285, 317, 365, 397, 461, 477, 40, -1, -1, -1, -1, 0, 0
+ };
+ 
+ 
+ struct auenc_state {
+-	const struct amr_aucodec *ac;
++	const struct aucodec *ac;
+ 	void *enc;                  /**< Encoder state            */
+ 	int mode;                   /**< Mode we send, <= mode-set */
+ 	bool aligned;               /**< Octet-aligned mode       */
+ };
+ 
+ struct audec_state {
+-	const struct amr_aucodec *ac;
++	const struct aucodec *ac;
+ 	void *dec;                  /**< Decoder state            */
+-	uint8_t be_dec_arr[1+NB_SERIAL_MAX]; /**< Unpacked BE frame */
++	bool aligned;               /**< Octet-aligned mode       */
+ };
+ 
+ 
+@@ -72,7 +84,7 @@ static void encode_destructor(void *arg)
+ {
+ 	struct auenc_state *st = arg;
+ 
+-	switch (st->ac->ac.srate) {
++	switch (st->ac->srate) {
+ 
+ #ifdef AMR_NB
+ 	case 8000:
+@@ -93,7 +105,7 @@ static void decode_destructor(void *arg)
+ {
+ 	struct audec_state *st = arg;
+ 
+-	switch (st->ac->ac.srate) {
++	switch (st->ac->srate) {
+ 
+ #ifdef AMR_NB
+ 	case 8000:
+@@ -110,42 +122,49 @@ static void decode_destructor(void *arg)
+ }
+ 
+ 
++/* Called again when the call is renegotiated. A new packing or mode
++ * replaces the encoder; otherwise it is kept, with its history. */
+ static int encode_update(struct auenc_state **aesp,
+ 			 const struct aucodec *ac,
+ 			 struct auenc_param *prm, const char *fmtp)
+ {
+-	struct amr_aucodec *amr_ac = (struct amr_aucodec *)ac;
+ 	struct auenc_state *st;
++	bool aligned;
++	int mode;
+ 	int err = 0;
+-	(void)prm;
+ 
+ 	if (!aesp || !ac)
+ 		return EINVAL;
+ 
+-	if (*aesp)
++	/* A new bitrate alone comes without the fmtp */
++	if (*aesp && prm && prm->bitrate)
++		return 0;
++
++	aligned = amr_octet_align(fmtp);
++	mode    = amr_mode_set_max(fmtp, ac->srate == 8000 ? 7 : 8);
++
++	if (*aesp && (*aesp)->aligned == aligned && (*aesp)->mode == mode)
+ 		return 0;
+ 
+ 	st = mem_zalloc(sizeof(*st), encode_destructor);
+ 	if (!st)
+ 		return ENOMEM;
+ 
+-	st->ac = amr_ac;
+-	st->aligned = amr_octet_align(fmtp);
+-	amr_ac->aligned = st->aligned;
++	st->ac = ac;
++	st->aligned = aligned;
++	st->mode = mode;
+ 
+ 	switch (ac->srate) {
+ 
+ #ifdef AMR_NB
+ 	case 8000:
+ 		st->enc = Encoder_Interface_init(0);
+-		st->mode = amr_mode_set_max(fmtp, MR122);
+ 		break;
+ #endif
+ 
+ #ifdef AMR_WB
+ 	case 16000:
+ 		st->enc = E_IF_init();
+-		st->mode = amr_mode_set_max(fmtp, 8);
+ 		break;
+ #endif
+ 	}
+@@ -156,10 +175,13 @@ static int encode_update(struct auenc_state **aesp,
+ 	if (!st->enc)
+ 		err = ENOMEM;
+ 
+-	if (err)
++	if (err) {
+ 		mem_deref(st);
+-	else
++	}
++	else {
++		mem_deref(*aesp);
+ 		*aesp = st;
++	}
+ 
+ 	return err;
+ }
+@@ -168,25 +190,24 @@ static int encode_update(struct auenc_state **aesp,
+ static int decode_update(struct audec_state **adsp,
+ 			 const struct aucodec *ac, const char *fmtp)
+ {
+-	struct amr_aucodec *amr_ac = (struct amr_aucodec *)ac;
+ 	struct audec_state *st;
++	bool aligned;
+ 	int err = 0;
+ 
+ 	if (!adsp || !ac)
+ 		return EINVAL;
+ 
+-	if (*adsp)
++	aligned = amr_octet_align(fmtp);
++
++	if (*adsp && (*adsp)->aligned == aligned)
+ 		return 0;
+ 
+ 	st = mem_zalloc(sizeof(*st), decode_destructor);
+ 	if (!st)
+ 		return ENOMEM;
+ 
+-	st->ac = amr_ac;
+-
+-	/* The decoder usually gets no fmtp, the encoder sets the mode */
+-	if (fmtp)
+-		amr_ac->aligned = amr_octet_align(fmtp);
++	st->ac = ac;
++	st->aligned = aligned;
+ 
+ 	switch (ac->srate) {
+ 
+@@ -206,10 +227,13 @@ static int decode_update(struct audec_state **adsp,
+ 	if (!st->dec)
+ 		err = ENOMEM;
+ 
+-	if (err)
++	if (err) {
+ 		mem_deref(st);
+-	else
++	}
++	else {
++		mem_deref(*adsp);
+ 		*adsp = st;
++	}
+ 
+ 	return err;
+ }
+@@ -237,22 +261,90 @@ static void pack_be(uint8_t *buf, size_t len)
+ 	buf[0] = ((15 << 4) | (another << 3) | (type >> 1)); /* CMR: no */
+ }
+ 
+-static void unpack_be(uint8_t *temp, const uint8_t *buf, size_t len)
++
++/* A payload is a mode request, one header for each frame [F| FT |Q], and
++ * the speech of the frames. Octet-aligned pads each of them to a byte. */
++static int decode(struct audec_state *st, int fmt, void *sampv, size_t *sampc,
++		  bool marker, const uint8_t *buf, size_t len)
+ {
+-	const int another = ((buf[0] >> 3) & 0x01);
+-	const int type    = ((buf[0] << 1 | buf[1] >> 7) & 0x0f);
+-	const int quality = ((buf[1] >> 6) & 0x01);
+-	unsigned int i;
++	const int16_t *speech_bits;
++	struct getbit hdrs, speech;
++	size_t framesz, need = 0, n = 0;
++	unsigned pad, hdr;
++	bool wb;
++	(void)marker;
++
++	if (!st || !sampv || !sampc || !buf)
++		return EINVAL;
+ 
+-	/* shift in place, 2 bits */
+-	for (i = 1; i < (len - 1); i++) {
+-		temp[i] = ((buf[i] << 2) | (buf[i + 1] >> 6));
++	if (fmt != AUFMT_S16LE)
++		return ENOTSUP;
++
++	wb = st->ac->srate == 16000;
++	speech_bits = wb ? speech_bits_wb : speech_bits_nb;
++	framesz = wb ? L_FRAME16k : FRAMESIZE_NB;
++	pad = st->aligned ? 2 : 0;
++
++	getbit_init(&hdrs, buf, len * 8);
++	hdrs.pos = st->aligned ? 8 : 4;
++	speech = hdrs;
++
++	do {
++		int bits;
++
++		if (getbit_get_left(&speech) < 6 + pad)
++			return EBADMSG;
++
++		hdr = get_bits(&speech, 6 + pad) >> pad;
++		bits = speech_bits[hdr >> 1 & 0x0f];
++		if (bits < 0)
++			return EBADMSG;
++
++		need += st->aligned ? (bits + 7) / 8 * 8 : bits;
++		++n;
++	} while (hdr & 0x20);
++
++	if (getbit_get_left(&speech) < need)
++		return EBADMSG;
++
++	if (*sampc < n * framesz)
++		return ENOMEM;
++
++	for (size_t i = 0; i < n; i++) {
++		int16_t *pcm = (int16_t *)sampv + i * framesz;
++		uint8_t frame[1 + SPEECH_MAX] = {0};
++		unsigned bits;
++
++		hdr = get_bits(&hdrs, 6 + pad) >> pad & 0x1f;
++		bits = speech_bits[hdr >> 1];
++		frame[0] = (uint8_t)(hdr << 2);
++
++		for (unsigned b = 0; b < bits; b += 8) {
++			unsigned c = min(bits - b, 8);
++
++			frame[1 + b / 8] =
++				(uint8_t)(get_bits(&speech, c) << (8 - c));
++		}
++
++		if (st->aligned)
++			speech.pos = (speech.pos + 7) / 8 * 8;
++
++#ifdef AMR_WB
++		if (wb)
++			IF2D_IF_decode(st->dec, frame, pcm, 0);
++#endif
++#ifdef AMR_NB
++		if (!wb)
++			Decoder_Interface_Decode(st->dec, frame, pcm, 0);
++#endif
+ 	}
+-	temp[len - 1] = buf[len - 1] << 2;
+-	/* restore first byte: [F| FT |Q] */
+-	temp[0] = ((another << 7) | (type << 3) | (quality << 2));
++
++	*sampc = n * framesz;
++
++	return 0;
+ }
+ 
++
+ #ifdef AMR_WB
+ static int encode_wb(struct auenc_state *st,
+ 		     bool *marker, uint8_t *buf, size_t *len,
+@@ -286,34 +378,6 @@ static int encode_wb(struct auenc_state *st,
+ 
+ 	return 0;
+ }
+-
+-
+-static int decode_wb(struct audec_state *st,
+-		     int fmt, void *sampv, size_t *sampc,
+-		     bool marker, const uint8_t *buf, size_t len)
+-{
+-	(void)marker;
+-
+-	if (*sampc < L_FRAME16k)
+-		return ENOMEM;
+-	if (len > (1+NB_SERIAL_MAX))
+-		return EINVAL;
+-
+-	if (fmt != AUFMT_S16LE)
+-		return ENOTSUP;
+-
+-	if (st->ac->aligned) {
+-		IF2D_IF_decode(st->dec, &buf[1], sampv, 0);
+-	}
+-	else {
+-		unpack_be(st->be_dec_arr, buf, len);
+-		IF2D_IF_decode(st->dec, st->be_dec_arr, sampv, 0);
+-	}
+-
+-	*sampc = L_FRAME16k;
+-
+-	return 0;
+-}
+ #endif
+ 
+ 
+@@ -345,78 +409,45 @@ static int encode_nb(struct auenc_state *st, bool *marker, uint8_t *buf,
+ 	}
+ 	else {
+ 		pack_be(buf, r);
+-		*len = r;
++		/* Mode request, header and speech, without padding between */
++		*len = (4 + 6 + speech_bits_nb[st->mode] + 7) / 8;
+ 	}
+ 
+ 	return 0;
+ }
+-
+-
+-static int decode_nb(struct audec_state *st, int fmt, void *sampv,
+-		     size_t *sampc,
+-		     bool marker, const uint8_t *buf, size_t len)
+-{
+-	(void)marker;
+-
+-	if (!st || !sampv || !sampc || !buf)
+-		return EINVAL;
+-
+-	if (len > NB_SERIAL_MAX)
+-		return EPROTO;
+-
+-	if (*sampc < L_FRAME16k)
+-		return ENOMEM;
+-
+-	if (fmt != AUFMT_S16LE)
+-		return ENOTSUP;
+-
+-	if (st->ac->aligned) {
+-		Decoder_Interface_Decode(st->dec, &buf[1], sampv, 0);
+-	}
+-	else {
+-		unpack_be(st->be_dec_arr, buf, len);
+-		Decoder_Interface_Decode(st->dec, st->be_dec_arr, sampv, 0);
+-	}
+-
+-	*sampc = FRAMESIZE_NB;
+-
+-	return 0;
+-}
+ #endif
+ 
+ 
+ #ifdef AMR_WB
+-static struct amr_aucodec amr_wb = {
+-	.ac = {
+-		.name      = "AMR-WB",
+-		.srate     = 16000,
+-		.crate     = 16000,
+-		.ch        = 1,
+-		.pch       = 1,
+-		.encupdh   = encode_update,
+-		.ench      = encode_wb,
+-		.decupdh   = decode_update,
+-		.dech      = decode_wb,
+-		.fmtp_ench = amr_fmtp_enc
+-	},
+-	.aligned = false,
++static struct aucodec amr_wb = {
++	.name      = "AMR-WB",
++	.srate     = 16000,
++	.crate     = 16000,
++	.ch        = 1,
++	.pch       = 1,
++	.ptime     = PTIME,
++	.encupdh   = encode_update,
++	.ench      = encode_wb,
++	.decupdh   = decode_update,
++	.dech      = decode,
++	.fmtp_ench = amr_fmtp_enc,
++	.fmtp_cmph = amr_fmtp_cmp
+ };
+ #endif
+ #ifdef AMR_NB
+-static struct amr_aucodec amr_nb = {
+-	.ac = {
+-		.name      = "AMR",
+-		.srate     = 8000,
+-		.crate     = 8000,
+-		.ch        = 1,
+-		.pch       = 1,
+-		.encupdh   = encode_update,
+-		.ench      = encode_nb,
+-		.decupdh   = decode_update,
+-		.dech      = decode_nb,
+-		.fmtp_ench = amr_fmtp_enc
+-	},
+-	.aligned = false,
++static struct aucodec amr_nb = {
++	.name      = "AMR",
++	.srate     = 8000,
++	.crate     = 8000,
++	.ch        = 1,
++	.pch       = 1,
++	.ptime     = PTIME,
++	.encupdh   = encode_update,
++	.ench      = encode_nb,
++	.decupdh   = decode_update,
++	.dech      = decode,
++	.fmtp_ench = amr_fmtp_enc,
++	.fmtp_cmph = amr_fmtp_cmp
+ };
+ #endif
+ 
+@@ -426,10 +457,10 @@ static int module_init(void)
+ 	int err = 0;
+ 
+ #ifdef AMR_WB
+-	aucodec_register(baresip_aucodecl(), (struct aucodec *) &amr_wb);
++	aucodec_register(baresip_aucodecl(), &amr_wb);
+ #endif
+ #ifdef AMR_NB
+-	aucodec_register(baresip_aucodecl(), (struct aucodec *) &amr_nb);
++	aucodec_register(baresip_aucodecl(), &amr_nb);
+ #endif
+ 
+ 	return err;
+@@ -439,10 +470,10 @@ static int module_init(void)
+ static int module_close(void)
+ {
+ #ifdef AMR_WB
+-	aucodec_unregister((struct aucodec *) &amr_wb);
++	aucodec_unregister(&amr_wb);
+ #endif
+ #ifdef AMR_NB
+-	aucodec_unregister((struct aucodec *) &amr_nb);
++	aucodec_unregister(&amr_nb);
+ #endif
+ 
+ 	return 0;
+diff --git a/modules/amr/amr.h b/modules/amr/amr.h
+index 1f6b6d8..997f7b4 100644
+--- a/modules/amr/amr.h
++++ b/modules/amr/amr.h
+@@ -4,12 +4,8 @@
+  * Copyright (C) 2010 - 2015 Alfred E. Heggestad
+  */
+ 
+-struct amr_aucodec {
+-	struct aucodec ac;
+-	bool aligned;
+-};
+-
+ bool amr_octet_align(const char *fmtp);
+ int  amr_mode_set_max(const char *fmtp, int maxmode);
+ int  amr_fmtp_enc(struct mbuf *mb, const struct sdp_format *fmt,
+ 		  bool offer, void *arg);
++bool amr_fmtp_cmp(const char *lfmtp, const char *rfmtp, void *arg);
+diff --git a/modules/amr/sdp.c b/modules/amr/sdp.c
+index a8b2652..43bb753 100644
+--- a/modules/amr/sdp.c
++++ b/modules/amr/sdp.c
+@@ -72,26 +72,56 @@ int amr_mode_set_max(const char *fmtp, int maxmode)
+ }
+ 
+ 
++/* The far end's fmtp is known when we answer, and when we make a later offer
++ * in the same call. Both repeat its packing and its mode-set (RFC 4867 8.3.1).
++ * Our first offer has no fmtp: any packing and any mode is welcome. */
+ int amr_fmtp_enc(struct mbuf *mb, const struct sdp_format *fmt,
+ 		 bool offer, void *arg)
+ {
+-	const struct amr_aucodec *amr_ac = arg;
+ 	struct pl ms = PL_INIT;
+-	bool has_ms = false;
++	bool aligned, has_ms;
++	(void)offer;
++	(void)arg;
+ 
+-	if (!mb || !fmt || !amr_ac)
++	if (!mb || !fmt)
+ 		return 0;
+ 
+-	/* An answer repeats the offer's mode-set (RFC 4867 8.3.1) */
+-	if (!offer)
+-		has_ms = mode_set_get(fmt->rparams, &ms);
++	aligned = amr_octet_align(fmt->rparams);
++	has_ms  = mode_set_get(fmt->rparams, &ms);
+ 
+-	if (!amr_ac->aligned && !has_ms)
++	if (!aligned && !has_ms)
+ 		return 0;
+ 
+ 	return mbuf_printf(mb, "a=fmtp:%s %s%s%r\r\n", fmt->id,
+-			   amr_ac->aligned ? "octet-align=1" : "",
+-			   amr_ac->aligned && has_ms ? ";mode-set=" :
++			   aligned ? "octet-align=1" : "",
++			   aligned && has_ms ? ";mode-set=" :
+ 			   has_ms ? "mode-set=" : "",
+ 			   &ms);
+ }
++
++
++/* An answer must repeat these parameters or leave the codec out
++ * (RFC 4867 8.3.1). The payload formats they ask for are not implemented. */
++bool amr_fmtp_cmp(const char *lfmtp, const char *rfmtp, void *arg)
++{
++	struct pl pl, val;
++	(void)lfmtp;
++	(void)arg;
++
++	if (!rfmtp)
++		return true;
++
++	pl_set_str(&pl, rfmtp);
++
++	if ((fmt_param_get(&pl, "crc", &val) && pl_strcmp(&val, "0")) ||
++	    (fmt_param_get(&pl, "robust-sorting", &val) &&
++	     pl_strcmp(&val, "0")) ||
++	    fmt_param_get(&pl, "interleaving", &val)) {
++
++		warning("amr: crc, robust-sorting and interleaving"
++			" are not supported\n");
++		return false;
++	}
++
++	return true;
++}
+diff --git a/src/audio.c b/src/audio.c
+index ff8b276..c1a808e 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -652,7 +652,7 @@ static int stream_pt_handler(uint8_t pt, struct mbuf *mb, void *arg)
+ 	if (ptc != -1)
+ 		info("Audio decoder changed payload %d -> %u\n", ptc, pt);
+ 
+-	return audio_decoder_set(a, lc->data, lc->pt, lc->params);
++	return audio_decoder_set(a, lc->data, lc->pt, lc->rparams);
+ }
+ 
+ 
+@@ -1289,7 +1289,7 @@ int audio_update(struct audio *a)
+ 	}
+ 
+ 	if (dir & SDP_RECVONLY)
+-		err |= audio_decoder_set(a, sc->data, sc->pt, sc->rparams);
++		err |= audio_decoder_set(a, sc->data, sc->pt, sc->params);
+ 
+ 	if (dir & SDP_SENDONLY)
+ 		err |= audio_encoder_set(a, sc->data, sc->pt, sc->params);
+@@ -1664,17 +1664,24 @@ static bool extmap_handler(const char *name, const char *value, void *arg)
+ 
+ void audio_sdp_attr_decode(struct audio *a)
+ {
++	const struct sdp_format *sc;
++	const struct aucodec *ac;
+ 	const char *attr;
+ 
+ 	if (!a)
+ 		return;
+ 
++	sc = sdp_media_rformat(stream_sdpmedia(a->strm), NULL);
++	ac = sc ? sc->data : NULL;
++
+ 	/* This is probably only meaningful for audio data, but
+ 	   may be used with other media types if it makes sense. */
+ 	attr = sdp_media_rattr(stream_sdpmedia(a->strm), "ptime");
+-	if (attr) {
++	if (attr || (ac && ac->ptime)) {
+ 		struct autx *tx = &a->tx;
+-		uint32_t ptime_tx = atoi(attr);
++
++		/* The codec-specific ptime is not up to the peer */
++		uint32_t ptime_tx = ac && ac->ptime ? ac->ptime : atoi(attr);
+ 
+ 		if (ptime_tx && ptime_tx != a->tx.ptime
+ 		    && ptime_tx <= MAX_PTIME) {

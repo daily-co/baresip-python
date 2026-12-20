@@ -4,6 +4,34 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [Unreleased]
+
+### Added
+
+- AMR-NB and AMR-WB in the wheels, the codecs of mobile phones and HD Voice. An account offers
+  them when `audio_codecs` names them: `"amr"` and `"amr-wb"`. A build from source has
+  them with `BARESIP_EXTRA_MODULES=amr` (see the README). The packing (bandwidth-efficient or
+  octet-aligned) and the bitrates follow what the far end asks for, in each call by itself. A
+  codec mode request (CMR) from the far end is ignored: the bitrate does not change during a
+  call. Example 13 places a call with AMR-WB.
+  The bundled AMR-WB encoder is built from source with two fixes carried on top of its release:
+  one that keeps loud audio from being distorted (upstream's own, in no release yet), and one
+  that corrects the audio it produces at its two highest bitrates.
+
+### Fixed
+
+- Modules added with `BARESIP_EXTRA_MODULES` (`sndfile`, `in_band_dtmf`, `avcodec`) load when the
+  runtime starts. They were compiled in and never loaded.
+  **A build that has `sndfile` now records both directions of every call** to WAV files, in the
+  working directory or the folder `snd_path` names; leave the module out if you do not want that.
+  The published wheels do not have it.
+- The wheels carry the license texts of the libraries bundled in them: OpenSSL, libopus, libvpx
+  and, on Linux, ALSA's libasound.
+- An answer with L16, and a later offer in the same call, gives the packet time that L16 uses
+  (10 ms at 44.1 and 48 kHz mono), not the one the far end asked for, so the far end may send
+  packets of that length too. A hold or a re-INVITE that asks for another packet time no longer
+  changes the packets sent.
+
 ## [0.8.3] - 2026-12-15
 
 ### Upgrading from 0.8.2

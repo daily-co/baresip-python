@@ -17,7 +17,7 @@ pip install baresip-python
 
 ## Where to go next
 
-- [Get started](get-started.md): install, the local test switch, and twelve runnable examples
+- [Get started](get-started.md): install, the local test switch, and thirteen runnable examples
   in reading order.
 - Tutorials, step by step on a local test switch:
   [make and receive calls](tutorials/calls.md) and [an IVR with DTMF](tutorials/ivr.md).

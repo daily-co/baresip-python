@@ -1,0 +1,31 @@
+Keep the index of the codevector's pulses inside its array
+
+ACELP_4t64_fx() sorts the pulses it found into ind[], six places for each
+of the four tracks. At 23.05 and 23.85 kbit/s the search can put more than
+six pulses in the last track, after silence for one; the loop that looks
+for a free place then ran past the end of ind[] and stored the index there.
+The write could hit another variable of the function and change the encoded
+audio. Such a pulse is now left out of ind[].
+
+Origin: written for baresip-python; not yet offered upstream.
+vo-amrwbenc is Apache-2.0; this patch is offered under the same terms.
+
+diff --git a/amrwbenc/src/c4t64fx.c b/amrwbenc/src/c4t64fx.c
+index 1ecc11f..cab29e1 100644
+--- a/amrwbenc/src/c4t64fx.c
++++ b/amrwbenc/src/c4t64fx.c
+@@ -737,11 +737,12 @@ void ACELP_4t64_fx(
+ 
+ 		i = (Word16)((vo_L_mult(track, NPMAXPT) >> 1));
+ 
+-		while (ind[i] >= 0)
++		while (i < NPMAXPT * NB_TRACK && ind[i] >= 0)
+ 		{
+ 			i += 1;
+ 		}
+-		ind[i] = index;
++		if (i < NPMAXPT * NB_TRACK)
++			ind[i] = index;
+ 	}
+ 
+ 	k = 0;

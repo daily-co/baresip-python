@@ -122,4 +122,5 @@ def test_only_known_libraries_carry_patches():
         {p.name for p in PATCHES_DIR.iterdir() if p.is_dir()} if PATCHES_DIR.exists() else set()
     )
 
-    assert carried <= {"re", "baresip"}
+    # vo-amrwbenc is not a submodule: scripts/build_vo_amrwbenc.sh patches it.
+    assert carried <= {"re", "baresip", "vo-amrwbenc"}

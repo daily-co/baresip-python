@@ -9,6 +9,8 @@ env:
   # "Segmentation fault" — for every python invocation, not just pytest
   # (which enables faulthandler itself).
   PYTHONFAULTHANDLER: 1
+  # The wheels carry AMR, so the tests run with it.
+  BARESIP_EXTRA_MODULES: amr
 
 jobs:
   linux:
@@ -19,7 +21,7 @@ jobs:
           submodules: recursive
       - uses: astral-sh/setup-uv@v5
       - name: Install native build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev
       - run: uv sync --group dev
       - run: make native
       - run: make ext
@@ -54,7 +56,7 @@ jobs:
           submodules: recursive
       - uses: astral-sh/setup-uv@v5
       - name: Install native build dependencies
-        run: apt-get update && apt-get install -y build-essential cmake libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev
+        run: apt-get update && apt-get install -y build-essential cmake libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev
       - run: uv sync --group dev
       - run: make native
       - run: make ext-san
@@ -84,7 +86,7 @@ jobs:
           submodules: recursive
       - uses: astral-sh/setup-uv@v5
       - name: Install native build dependencies
-        run: apt-get update && apt-get install -y build-essential cmake libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev
+        run: apt-get update && apt-get install -y build-essential cmake libssl-dev libopus-dev libvpx-dev libv4l-dev libasound2-dev libopencore-amrnb-dev libopencore-amrwb-dev libvo-amrwbenc-dev
       - run: uv sync --group dev
       - run: make native
       - run: make ext-tsan
@@ -98,7 +100,7 @@ jobs:
           submodules: recursive
       - uses: astral-sh/setup-uv@v5
       - name: Install native build dependencies
-        run: brew install opus openssl@3 libvpx
+        run: brew install opus openssl@3 libvpx opencore-amr vo-amrwbenc
       - run: uv sync --group dev
       - run: make native
       - run: make ext
