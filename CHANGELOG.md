@@ -24,6 +24,10 @@ SemVer with the 0.x caveat (see the API stability policy in the README).
   The published wheels do not have it.
 - The wheels carry the license texts of the libraries bundled in them: OpenSSL, libopus, libvpx
   and, on Linux, ALSA's libasound.
+- An answer with L16, and a later offer in the same call, gives the packet time that L16 uses
+  (10 ms at 44.1 and 48 kHz mono), not the one the far end asked for, so the far end may send
+  packets of that length too. A hold or a re-INVITE that asks for another packet time no longer
+  changes the packets sent.
 
 ## [0.8.3] - 2026-12-15
 

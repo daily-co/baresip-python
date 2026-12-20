@@ -19,22 +19,26 @@ own. With any other ptime in the far end's SDP, or in the account, nothing
 was sent.
 
 The decoders read as much as the frame's header announced, past the end of
-a shorter packet, and played only the first frame of a packet. One decoder
-for both codecs now checks the length, drops a packet that is too short or
-has a reserved frame type, and plays every frame.
+a shorter packet, and took the headers that follow the first one for speech.
+One decoder for both codecs now checks the length, drops a packet that is
+too short or has a reserved frame type, and plays every frame.
+
+A bandwidth-efficient AMR-NB packet of mode 0, 1 or 5 was one byte short,
+and lacked the last bit of the speech.
 
 audio: a codec's own ptime is not replaced by the far end's, and is the one
-that the SDP gives.
+that an answer, or a later offer in the same call, gives.
 
 audio: the decoder gets the far end's fmtp. It was given the rparams of the
 remote format, which are never set, and after a change of payload type the
-parameters of the local format. No other codec module reads them.
+parameters of the local format. Of the other codec modules only aac reads
+them.
 
 Origin: written for baresip-python; not yet offered upstream.
 baresip is BSD-3-Clause; this patch is offered under the same terms.
 
 diff --git a/modules/amr/amr.c b/modules/amr/amr.c
-index b960c5d..004f7c6 100644
+index b960c5d..eae458f 100644
 --- a/modules/amr/amr.c
 +++ b/modules/amr/amr.c
 @@ -50,21 +50,33 @@
@@ -215,7 +219,7 @@ index b960c5d..004f7c6 100644
  
  	return err;
  }
-@@ -237,22 +261,84 @@ static void pack_be(uint8_t *buf, size_t len)
+@@ -237,22 +261,90 @@ static void pack_be(uint8_t *buf, size_t len)
  	buf[0] = ((15 << 4) | (another << 3) | (type >> 1)); /* CMR: no */
  }
  
@@ -230,20 +234,26 @@ index b960c5d..004f7c6 100644
 -	const int type    = ((buf[0] << 1 | buf[1] >> 7) & 0x0f);
 -	const int quality = ((buf[1] >> 6) & 0x01);
 -	unsigned int i;
-+	const bool wb = st->ac->srate == 16000;
-+	const int16_t *speech_bits = wb ? speech_bits_wb : speech_bits_nb;
-+	const size_t framesz = wb ? L_FRAME16k : FRAMESIZE_NB;
-+	const unsigned pad = st->aligned ? 2 : 0;
++	const int16_t *speech_bits;
 +	struct getbit hdrs, speech;
-+	size_t need = 0, n = 0;
-+	unsigned hdr;
++	size_t framesz, need = 0, n = 0;
++	unsigned pad, hdr;
++	bool wb;
 +	(void)marker;
++
++	if (!st || !sampv || !sampc || !buf)
++		return EINVAL;
  
 -	/* shift in place, 2 bits */
 -	for (i = 1; i < (len - 1); i++) {
 -		temp[i] = ((buf[i] << 2) | (buf[i + 1] >> 6));
 +	if (fmt != AUFMT_S16LE)
 +		return ENOTSUP;
++
++	wb = st->ac->srate == 16000;
++	speech_bits = wb ? speech_bits_wb : speech_bits_nb;
++	framesz = wb ? L_FRAME16k : FRAMESIZE_NB;
++	pad = st->aligned ? 2 : 0;
 +
 +	getbit_init(&hdrs, buf, len * 8);
 +	hdrs.pos = st->aligned ? 8 : 4;
@@ -311,7 +321,7 @@ index b960c5d..004f7c6 100644
  #ifdef AMR_WB
  static int encode_wb(struct auenc_state *st,
  		     bool *marker, uint8_t *buf, size_t *len,
-@@ -286,34 +372,6 @@ static int encode_wb(struct auenc_state *st,
+@@ -286,34 +378,6 @@ static int encode_wb(struct auenc_state *st,
  
  	return 0;
  }
@@ -346,7 +356,14 @@ index b960c5d..004f7c6 100644
  #endif
  
  
-@@ -350,73 +408,39 @@ static int encode_nb(struct auenc_state *st, bool *marker, uint8_t *buf,
+@@ -345,78 +409,45 @@ static int encode_nb(struct auenc_state *st, bool *marker, uint8_t *buf,
+ 	}
+ 	else {
+ 		pack_be(buf, r);
+-		*len = r;
++		/* Mode request, header and speech, without padding between */
++		*len = (4 + 6 + speech_bits_nb[st->mode] + 7) / 8;
+ 	}
  
  	return 0;
  }
@@ -446,7 +463,7 @@ index b960c5d..004f7c6 100644
  };
  #endif
  
-@@ -426,10 +450,10 @@ static int module_init(void)
+@@ -426,10 +457,10 @@ static int module_init(void)
  	int err = 0;
  
  #ifdef AMR_WB
@@ -459,7 +476,7 @@ index b960c5d..004f7c6 100644
  #endif
  
  	return err;
-@@ -439,10 +463,10 @@ static int module_init(void)
+@@ -439,10 +470,10 @@ static int module_init(void)
  static int module_close(void)
  {
  #ifdef AMR_WB

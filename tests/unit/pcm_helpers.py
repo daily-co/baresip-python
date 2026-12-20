@@ -107,6 +107,17 @@ def drain(call) -> None:
         call.audio.read(1 << 20)
 
 
+async def seconds_heard(call, seconds: float) -> float:
+    """How many seconds of audio ``call`` receives in ``seconds``."""
+    drain(call)
+    size, start = 0, time.monotonic()
+    while time.monotonic() - start < seconds:
+        await asyncio.sleep(0.01)
+        size += len(call.audio.read(1 << 16))
+    info = call.audio.info()
+    return size / (2 * info.rx_channels * info.rx_sample_rate)
+
+
 async def heard(sender, listener, freq: int, seconds: float = 1.0) -> tuple[float, float]:
     """Send a tone on ``sender`` for ``seconds``; what ``listener`` receives of it.
 

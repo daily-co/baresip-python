@@ -15,13 +15,14 @@ from a caller written out here, whose packets the tests can look at.
 import asyncio
 import contextlib
 import itertools
+import re
 
 import pytest
 
 pytest.importorskip("baresip._native")
 
 from built_modules import HAS_AMR
-from pcm_helpers import carries, drain
+from pcm_helpers import carries, drain, seconds_heard
 
 from baresip import BaresipError
 
@@ -65,7 +66,8 @@ class Phone:
     ``payloads`` holds the RTP payloads it received, ``requests`` the
     requests the other side sent inside the call. ``join``, when set, makes
     one payload of every two it echoes, and ``cut`` is the number of bytes
-    it keeps of each.
+    it keeps of each. ``recorded``, when set, is AMR-WB payloads that it
+    sends as payload type 96 in place of an echo.
     """
 
     _calls = itertools.count(1)
@@ -83,6 +85,7 @@ class Phone:
         self._media = ""
         self.join = None
         self.cut: int | None = None
+        self.recorded: list[bytes] = []
         self._held: list[bytes] = []
         self._sequence = itertools.count()
 
@@ -92,7 +95,14 @@ class Phone:
             return
         payload = self.join(self._held) if self.join else self._held[0]
         self._held = []
-        sequence = (next(self._sequence) & 0xFFFF).to_bytes(2, "big")
+        number = next(self._sequence)
+        sequence = (number & 0xFFFF).to_bytes(2, "big")
+        if self.recorded:
+            # Twice as many samples in a packet as in the PCMU it answers.
+            stamp = (int.from_bytes(packet[4:8], "big") + 160 * number) & 0xFFFFFFFF
+            header = b"\x80\x60" + sequence + stamp.to_bytes(4, "big") + packet[8:12]
+            self._rtp.sendto(header + self.recorded[number % len(self.recorded)], addr)
+            return
         self._rtp.sendto(packet[:2] + sequence + packet[4:12] + payload[: self.cut], addr)
 
     async def open(self):
@@ -119,7 +129,7 @@ class Phone:
         self._rtp.close()
 
     def _sdp(self) -> str:
-        types = " ".join(pt for pt in ("96", "0") if f"a=rtpmap:{pt} " in self._media)
+        types = " ".join(re.findall(r"a=rtpmap:(\d+) ", self._media))
         return (
             f"v=0\r\no=- 1 {self._cseq} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\n"
             f"t=0 0\r\nm=audio {self.rtp_port} RTP/AVP {types}\r\n{self._media}"
@@ -275,12 +285,18 @@ async def test_the_answer_takes_the_packing_offered(phone, codec, fmtp, size, he
     assert {int.from_bytes(p[:2], "big") & mask for p in hand.payloads} == {header}
 
 
-async def test_the_answer_repeats_the_mode_set_and_keeps_to_it(phone):
-    hand, received, _status, answer = await phone(amr_line(WB, "mode-set=0,1,2"))
+# In the NB modes here the last bits of the speech take a byte more than the
+# encoder's own output has.
+@pytest.mark.parametrize(
+    ("codec", "modes", "size"),
+    [(WB, "0,1,2", 33), (NB, "0", 14), (NB, "0,1", 15), (NB, "0,5", 22)],
+)
+async def test_the_answer_repeats_the_mode_set_and_keeps_to_it(phone, codec, modes, size):
+    hand, received, _status, answer = await phone(amr_line(codec, f"mode-set={modes}"))
 
-    assert fmtp_of(answer) == "mode-set=0,1,2"
+    assert fmtp_of(answer) == f"mode-set={modes}"
     assert await carries(received, received, 440)
-    assert {len(p) for p in hand.payloads} == {33}  # mode 2, 12.65 kbit/s
+    assert {len(p) for p in hand.payloads} == {size}
 
 
 @pytest.mark.parametrize("fmtp", ["crc=1", "robust-sorting=1", "interleaving=30"])
@@ -408,6 +424,20 @@ async def test_every_frame_of_a_packet_is_played(phone, codec, packing):
     hand.join = lambda payloads: one_packet(payloads, codec, packing)
     await asyncio.sleep(0.2)
     assert await carries(received, received, 440)
+    assert await seconds_heard(received, 2.0) > 1.5
+
+
+async def test_the_far_end_may_change_to_another_codec_of_the_answer(phone):
+    hand, received, _status, _answer = await phone(amr_line(WB, "octet-align=1"))
+    assert await carries(received, received, 440)
+    tone = hand.payloads[-50:]
+
+    hand, received, _status, _answer = await phone(PCMU + amr_line(WB, "octet-align=1"))
+    assert received.audio.info().rx_sample_rate == 8000
+    hand.recorded = tone
+    await asyncio.sleep(0.2)
+    assert await carries(received, received, 440)
+    assert received.audio.info().rx_sample_rate == 16000
 
 
 @pytest.mark.parametrize("codec", [WB, NB])

@@ -44,6 +44,30 @@ async def test_a_call_on_l16_carries_audio_both_ways(local_stack, codec, rate, c
     await placed.hangup()
 
 
+async def test_l16_gives_its_own_packet_time_once_the_call_is_up(local_stack):
+    agent, own, invites = local_stack
+    caller = await agent("a", audio_codecs=("L16/48000/1",), extra_params=("ptime=20",))
+    callee = await agent("b", audio_codecs=("L16/48000/1",))
+    incoming: asyncio.Queue = asyncio.Queue()
+    callee.on_incoming(incoming.put_nowait)
+
+    placed = await caller.dial(f"sip:b@{own}")
+    received = await asyncio.wait_for(incoming.get(), 5)
+    await received.answer()
+    await received.wait_established()
+    assert "a=ptime:20" in invites.sent[0]
+
+    await received.hold()
+    async with asyncio.timeout(5):  # the trace arrives on a thread of its own
+        while len(invites.sent) < 2:
+            await asyncio.sleep(0.01)
+    assert "a=ptime:10" in invites.sent[-1]
+    await received.resume()
+    await asyncio.sleep(0.5)
+    assert await carries(received, placed, 440)
+    await placed.hangup()
+
+
 @pytest.mark.parametrize("codecs", [None, ()], ids=["default", "empty"])
 async def test_l16_is_not_offered_unless_named(local_stack, codecs):
     agent, own, invites = local_stack
