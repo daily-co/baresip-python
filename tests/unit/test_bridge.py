@@ -20,6 +20,7 @@ import pytest
 native = pytest.importorskip("baresip._native")
 
 from pcm_helpers import (
+    COARSE_TIMERS,
     STRAY_FRAMES,
     carries,
     drain,
@@ -152,15 +153,23 @@ async def test_calls_with_different_packet_lengths(legs, ptimes):
     await heard(calls.caller, calls.target, 440, seconds=0.5)  # the rings settle
     before = [c.audio.stats() for c in (calls.first, calls.second)]
 
+    # A coarse-timer runner ticks the two sides unevenly, so the bridge emits
+    # more silence and the far end hears a smaller share of the tone (measured
+    # there: up to 11 silence frames and a 0.66 share where a real Mac holds 0
+    # and ~1.0). These floors only guard against a leg that carries nothing;
+    # the exact figures are at the runner's mercy.
+    heard_floor = 0.5 if COARSE_TIMERS else HEARD
+    silence_allowed = 20 if COARSE_TIMERS else 5
+
     _, share = await heard(calls.caller, calls.target, 440)
-    assert share > HEARD
+    assert share > heard_floor
     _, share = await heard(calls.target, calls.caller, 1000)
-    assert share > HEARD
+    assert share > heard_floor
 
     for call, was in zip((calls.first, calls.second), before, strict=True):
         now = call.audio.stats()
         assert now.tx_starved_frames == was.tx_starved_frames
-        assert now.tx_silence_frames - was.tx_silence_frames <= 5
+        assert now.tx_silence_frames - was.tx_silence_frames <= silence_allowed
         # A long frame arrives as three of the other call's at once, which
         # a late tick can push over the bridge's limit: a frame or two.
         assert now.bridge_dropped_frames - was.bridge_dropped_frames <= max(STRAY_FRAMES, 5)
