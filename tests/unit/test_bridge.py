@@ -20,6 +20,7 @@ import pytest
 native = pytest.importorskip("baresip._native")
 
 from pcm_helpers import (
+    COARSE_HEARD,
     COARSE_TIMERS,
     STRAY_FRAMES,
     carries,
@@ -154,11 +155,10 @@ async def test_calls_with_different_packet_lengths(legs, ptimes):
     before = [c.audio.stats() for c in (calls.first, calls.second)]
 
     # A coarse-timer runner ticks the two sides unevenly, so the bridge emits
-    # more silence and the far end hears a smaller share of the tone (measured
-    # there: up to 11 silence frames and a 0.66 share where a real Mac holds 0
-    # and ~1.0). These floors only guard against a leg that carries nothing;
-    # the exact figures are at the runner's mercy.
-    heard_floor = 0.5 if COARSE_TIMERS else HEARD
+    # more silence (up to 11 frames seen, where a real Mac holds 0). The share
+    # and dropped-frame limits relax for it too (see COARSE_HEARD and
+    # STRAY_FRAMES); all only guard against a leg that carries nothing.
+    heard_floor = COARSE_HEARD if COARSE_TIMERS else HEARD
     silence_allowed = 20 if COARSE_TIMERS else 5
 
     _, share = await heard(calls.caller, calls.target, 440)
@@ -256,7 +256,7 @@ async def test_a_held_call_is_silent_to_the_other_and_returns(legs):
     await calls.caller.resume()
     await asyncio.sleep(1.5)
     _, share = await heard(calls.caller, calls.target, 440)
-    assert share > HEARD
+    assert share > (COARSE_HEARD if COARSE_TIMERS else HEARD)
     assert calls.first.bridged_with is calls.second
 
 
