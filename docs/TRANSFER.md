@@ -95,9 +95,24 @@ Record-Route, Contact, Max-Forwards and the content headers) are refused.
 `await call.attended_transfer(consult_call)` splices the two far ends of two
 established calls together and takes you out of the path: the REFER carries a
 `Replaces` header naming the consultation dialog. The method holds both legs
-first (already-held legs are left alone), verifies the peer advertises
-`Replaces` support, and raises `TransferFailed` up front when it does not.
-Success ends **both** of your legs — the two other parties now talk directly.
+first (already-held legs are left alone), then sends the REFER. Success ends
+**both** of your legs — the two other parties now talk directly.
+
+The REFER goes out whether or not the peer advertises `Supported: replaces`:
+the standards (RFC 3891, RFC 5589) do not require a transferor to check it
+first. The far ends decide what happens:
+
+- Both process `Replaces`: the transferee calls the target with the
+  `Replaces` header, the target swaps the consultation call for it, and both
+  of your legs end.
+- The transferee refuses the REFER, or the target refuses the call (a
+  transferee that sends `Require: replaces` gets a 420 from a target that
+  cannot process it): `TransferFailed`, and both calls stay up, on hold.
+- The target ignores `Replaces` (the transferee sent no
+  `Require: replaces`): it rings as a new call. If it is answered, the
+  transfer succeeds, and the method hangs up the consultation call, which the
+  target would otherwise keep, on hold. Baresip itself, as the transferee,
+  sends `Replaces` without `Require: replaces`.
 
 The receptionist pattern — answer, consult, optionally bridge the audio in
 Python while both calls are up, then splice and drop out — is

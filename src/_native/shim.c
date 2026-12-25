@@ -1785,12 +1785,10 @@ static void cmd_handler(int id, void *data, void *arg)
             bp_emit(BP_EV_STALE_HANDLE, msg->handle, NULL);
             break;
         }
-        /* Known only after the peer answered; both calls are
-         * established by the time the binding sends this. */
-        if (!call_supported(call, REPLACES)) {
-            bp_emit(BP_EV_DONE, msg->handle, "{\"error\":\"replaces_unsupported\"}");
-            break;
-        }
+        /* No check of the peer's Supported: replaces: the standards
+         * (RFC 3891, RFC 5589) do not require a transferor to check it,
+         * and a peer that cannot process Replaces fails the REFER, which
+         * the binding reports. */
         int cerr = call_replace_transfer(call, consult);
 
         if (cerr) {

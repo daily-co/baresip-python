@@ -17,6 +17,7 @@ end doing the same is normal telephony, not an error to prevent.
 """
 
 import asyncio
+import contextlib
 import enum
 import errno
 import json
@@ -1169,10 +1170,12 @@ class Call:
         (``consult_call``), then splice the two together. Both legs are
         put on hold first (the convention peers expect; already-held
         legs stay as they are), then the REFER with a Replaces header
-        goes out on this call. On success **both of our legs end**:
-        this call closes with the transfer outcome, and the far end
-        replaces the consultation dialog — that call's close arrives as
-        its own events. On failure both calls survive, on hold.
+        goes out on this call, whether or not the peer advertises
+        ``Supported: replaces``. On success **both of our legs end**:
+        this call closes with the transfer outcome, and the consultation
+        call is hung up if the far end has not already replaced it (a
+        target that ignores Replaces answers the transferee as a new
+        call and leaves it up). On failure both calls survive, on hold.
 
         Args:
             consult_call: The established consultation call whose peer
@@ -1181,9 +1184,9 @@ class Call:
 
         Raises:
             ValueError: ``consult_call`` is this very call.
-            TransferFailed: the peer never advertised Replaces support,
-                refused, reported a failing outcome, or none arrived in
-                time.
+            TransferFailed: the peer refused, reported a failing
+                outcome (such as a target that cannot process Replaces),
+                or none arrived in time.
             StaleHandleError: either call is already gone.
             BaresipError: a call is not established, a transfer is
                 already in progress, or the stack refused to send.
@@ -1204,6 +1207,10 @@ class Call:
             cmd=lib.BP_CMD_CALL_REPLACE_TRANSFER,
             timeout=timeout,
         )
+        # A BYE for a dialog the target already replaced is harmless.
+        if consult_call.state is not CallState.CLOSED:
+            with contextlib.suppress(StaleHandleError):
+                await consult_call.hangup()
 
     @property
     def transfer_request(self) -> TransferRequest | None:
@@ -1353,8 +1360,6 @@ class Call:
                 raise StaleHandleError("call no longer exists")
             if payload is not None:
                 data = json.loads(payload)
-                if data.get("error") == "replaces_unsupported":
-                    raise TransferFailed("peer does not support the Replaces header")
                 errno = data.get("errno", 0)
                 raise BaresipError(f"transfer failed to send: {os.strerror(errno)}")
             try:

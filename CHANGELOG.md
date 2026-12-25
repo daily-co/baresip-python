@@ -4,6 +4,18 @@ All notable changes to baresip-python are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project versions follow
 SemVer with the 0.x caveat (see the API stability policy in the README).
 
+## [Unreleased]
+
+### Changed
+
+- `Call.attended_transfer()` sends the REFER when the peer does not advertise
+  `Supported: replaces`; the standards (RFC 3891, RFC 5589) do not require a transferor to check it.
+  A far end that cannot process it still fails the transfer with `TransferFailed`, with both
+  calls kept on hold.
+- After a successful attended transfer, `Call.attended_transfer()` hangs up the consultation
+  call if the target did not end it (a target that ignores `Replaces` takes the transfer as a
+  new call).
+
 ## [0.8.4] - 2026-12-20
 
 ### Upgrading from 0.8.3
