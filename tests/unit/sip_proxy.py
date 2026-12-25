@@ -87,7 +87,8 @@ class SipProxy:
 
     Args:
         agent_addr: Where the answering agent listens, as (host, port), UDP.
-        certfile, keyfile: The proxy's TLS certificate and key.
+        certfile, keyfile: The proxy's TLS certificate and key; None for
+            a proxy that takes UDP only.
         record_route: Record-Route header values to insert, each a
             format string given ``udp`` and ``tls``, the proxy's ports;
             empty for none.
@@ -98,28 +99,37 @@ class SipProxy:
             ``tls2`` in the format strings; None for no such listener.
         registrar: Answer REGISTER with 200 and reach the answering
             agent over the connection it registered on.
+        remove_supported: An option tag to remove from the Supported
+            header of every response, as from a peer that does not
+            advertise it; None to leave Supported alone.
+        remove_headers: Headers to remove from each request forwarded to
+            the answering agent.
     """
 
     def __init__(
         self,
         agent_addr: tuple[str, int],
-        certfile: str,
-        keyfile: str,
+        certfile: str | None = None,
+        keyfile: str | None = None,
         record_route: tuple[str, ...] = (),
         contact: str | None = None,
         tls_port: int = 0,
         second_cert: tuple[str, str] | None = None,
         registrar: bool = False,
+        remove_supported: str | None = None,
+        remove_headers: tuple[str, ...] = (),
     ):
         self._agent_addr = agent_addr
         #: The server name each TLS connection asked for, in order; None for none.
         self.server_names: list[str | None] = []
-        self._tls = self._context(certfile, keyfile)
+        self._tls = self._context(certfile, keyfile) if certfile else None
         self._tls2 = self._context(*second_cert) if second_cert else None
         self._registrar = registrar
         self._agent_path = agent_addr  # how to reach the answering agent
         self._record_route = record_route
         self._contact = contact
+        self._remove_supported = remove_supported
+        self._remove_headers = {name.lower() for name in remove_headers}
         self._caller_tag = ""
         self._caller_path = None  # how to reach the caller: a writer or a UDP address
         self._return_paths: dict[str, object] = {}  # our Via branch -> where its request came from
@@ -145,10 +155,12 @@ class SipProxy:
             lambda: _Udp(self), local_addr=("127.0.0.1", 0)
         )
         self.udp_port = self._udp.get_extra_info("sockname")[1]
-        self._server = await asyncio.start_server(
-            self._on_tls, "127.0.0.1", self.tls_port, ssl=self._tls
-        )
-        self.tls_port = self._server.sockets[0].getsockname()[1]
+        self._server = None
+        if self._tls:
+            self._server = await asyncio.start_server(
+                self._on_tls, "127.0.0.1", self.tls_port, ssl=self._tls
+            )
+            self.tls_port = self._server.sockets[0].getsockname()[1]
         self._server2 = None
         if self._tls2:
             self._server2 = await asyncio.start_server(self._on_tls, "127.0.0.1", 0, ssl=self._tls2)
@@ -156,13 +168,15 @@ class SipProxy:
 
     async def close(self) -> None:
         self._udp.close()
-        self._server.close()
+        if self._server:
+            self._server.close()
         if self._server2:
             self._server2.close()
         for writer in self._writers:
             writer.close()
-        with contextlib.suppress(Exception):
-            await self._server.wait_closed()
+        if self._server:
+            with contextlib.suppress(Exception):
+                await self._server.wait_closed()
 
     async def drop_connections(self) -> None:
         """Close every TLS connection, as a restart or a network fault would."""
@@ -233,6 +247,9 @@ class SipProxy:
         while message.get("Route") and any(port in message.get("Route") for port in ours):
             message.remove_first("Route")
         if to_agent:
+            message.headers = [
+                h for h in message.headers if h[0].lower() not in self._remove_headers
+            ]
             user = message.start.split(" ")[1].split(":", 1)[1].split("@")[0]
             host, port = self._agent_addr
             message.start = f"{message.method} sip:{user}@{host}:{port} SIP/2.0"
@@ -256,6 +273,13 @@ class SipProxy:
         path = self._return_paths.get(branch)
         if path is None:
             return
+        if self._remove_supported:
+            message.headers = [
+                (name, ",".join(t for t in value.split(",") if t.strip() != self._remove_supported))
+                if name.lower() in ("supported", "k")
+                else (name, value)
+                for name, value in message.headers
+            ]
         if self._contact and message.method == "INVITE" and 200 <= message.status < 300:
             user = message.get("Contact").split("sip:", 1)[-1].split("@")[0]
             message.replace("Contact", f"<{self._format(self._contact, user=user)}>")

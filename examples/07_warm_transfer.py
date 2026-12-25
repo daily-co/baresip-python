@@ -19,7 +19,9 @@ The receptionist pattern, in its two halves:
    listen, or speak here).
 2. **Splice-and-exit** — after ``BRIDGE_SECONDS`` the bot connects the
    parties directly with an attended transfer (a REFER carrying a
-   Replaces header) and drops out; both of its legs end.
+   Replaces header) and drops out; both of its legs end, including when
+   the target takes the transfer as a new call (``attended_transfer``
+   then hangs up the consultation call itself).
 
 The pump in step 1 keeps the bot's code in the audio path. When the bot
 only needs to connect the two parties and stay out of the conversation,

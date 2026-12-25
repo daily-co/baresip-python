@@ -60,9 +60,11 @@ await consult.wait_established()
 await call.attended_transfer(consult)   # joins the caller and the agent, drops you
 ```
 
-It holds both calls, checks that the far end supports `Replaces` (raises `TransferFailed` up
-front if not) and, on success, ends both of your calls. Two calls at once is the default
-`max_concurrent_calls=2`; leave room if the bot also takes other calls.
+It holds both calls and sends the REFER, whether or not the far end advertises
+`Supported: replaces`. On success it ends both of your calls: if the target treated the
+transfer as a new call, the method hangs up the consultation call itself. A far end that
+refuses raises `TransferFailed`, with both calls still up, on hold. Two calls at once is the
+default `max_concurrent_calls=2`; leave room if the bot also takes other calls.
 
 ## Bridging: when the far end will not transfer
 
